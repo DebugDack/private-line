@@ -526,6 +526,10 @@ async function createChat() {
     linkCode.textContent = currentLink;
     linkPanel.style.display = "block";
     joinPanel.style.display = "none";
+    // Reset the "waiting for the other side" line — it's static markup that a
+    // previous chat's connection may have overwritten to "Other side connected.".
+    const waitingSpan = document.querySelector(".waiting-row span:last-child");
+    if (waitingSpan) waitingSpan.textContent = "Waiting for the other side…";
 
     // Draw QR code (works offline too since qrcode.js just draws to canvas)
     qrCanvas.width = 180;
