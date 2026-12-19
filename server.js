@@ -19,7 +19,13 @@ const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
 
-app.use(express.static("public"));
+// no-cache (not no-store) means browsers still keep a local copy but must
+// check back with the server on every load before using it — so a phone or
+// PC that already has the page open never shows a stale version after a
+// deploy, without needing a hard-refresh or re-downloading everything.
+app.use(express.static("public", {
+  setHeaders: (res) => res.setHeader("Cache-Control", "no-cache"),
+}));
 
 // Chat links look like /c/<room> — serve the same page, the client-side
 // JS reads the room id from the path and the key from the URL fragment.
