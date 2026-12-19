@@ -22,7 +22,9 @@ const CHUNK_SIZE = 12000;
 const DEFAULT_OWNER_NAME = "JimmySmåSure";
 const CHATS_KEY = "privateLineChats";
 const COUNTER_KEY = "privateLineChatCounter";
+const OWNER_NAME_KEY = "privateLineOwnerName";
 const DEFAULT_AMOUNT = 25;
+const MAX_QR_CHARS = 1500; // past this, jsQR/QRCode get too dense to scan reliably on a phone camera
 
 let sodiumReady = sodium.ready;
 let socket, peerConnection, dataChannel;
@@ -65,10 +67,36 @@ const amountValue = document.getElementById("amountValue");
 const joinAmountSlider = document.getElementById("joinAmountSlider");
 const joinAmountValue = document.getElementById("joinAmountValue");
 const homeBtn = document.getElementById("homeBtn");
+const ownerNameInput = document.getElementById("ownerNameInput");
+const exportModal = document.getElementById("exportModal");
+const exportQrWrap = document.getElementById("exportQrWrap");
+const exportCode = document.getElementById("exportCode");
+const exportTooSmallNote = document.getElementById("exportTooSmallNote");
+const importModal = document.getElementById("importModal");
+const importCodeInput = document.getElementById("importCodeInput");
+const scanBtn = document.getElementById("scanBtn");
+const scanWrap = document.getElementById("scanWrap");
+const scanVideo = document.getElementById("scanVideo");
+const scanStatus = document.getElementById("scanStatus");
 
 createBtn.addEventListener("click", createChat);
 exportBtn.addEventListener("click", exportChats);
 importBtn.addEventListener("click", importChats);
+document.getElementById("exportCloseBtn").addEventListener("click", closeExportModal);
+document.getElementById("exportCopyBtn").addEventListener("click", () => {
+  navigator.clipboard.writeText(exportCode.value).then(() => {
+    const btn = document.getElementById("exportCopyBtn");
+    const original = btn.textContent;
+    btn.textContent = "Copied";
+    setTimeout(() => { btn.textContent = original; }, 1500);
+  });
+});
+document.getElementById("importCloseBtn").addEventListener("click", closeImportModal);
+document.getElementById("importSubmitBtn").addEventListener("click", () => runImport(importCodeInput.value));
+scanBtn.addEventListener("click", startScan);
+ownerNameInput.addEventListener("input", refreshOwnerLink);
+exportModal.addEventListener("click", (e) => { if (e.target === exportModal) closeExportModal(); });
+importModal.addEventListener("click", (e) => { if (e.target === importModal) closeImportModal(); });
 document.getElementById("copyBtn").addEventListener("click", copyLink);
 document.getElementById("continueBtn").addEventListener("click", () => {
   setupEl.style.display = "none";
@@ -90,6 +118,41 @@ joinAmountSlider.addEventListener("input", () => {
 homeBtn.addEventListener("click", goHome);
 
 let currentLink = "";
+let currentRoom = null;
+let currentKeyB64 = "";
+let scanStream = null;
+let scanRAF = null;
+
+// The inviter's name is optional, plain text, and never secret — but it still
+// rides inside the URL fragment (after #), never the query string, so it
+// never reaches the server (same promise as the encryption key).
+function encodeName(name) {
+  const trimmed = (name || "").trim();
+  if (!trimmed) return "";
+  return btoa(unescape(encodeURIComponent(trimmed)));
+}
+function decodeName(b64) {
+  try { return decodeURIComponent(escape(atob(b64))); } catch { return ""; }
+}
+
+function buildLink(roomId, keyB64, name) {
+  const nameB64 = encodeName(name);
+  return `${location.origin}/c/${roomId}#${keyB64}${nameB64 ? "~" + nameB64 : ""}`;
+}
+
+// Recomputes the link/QR when the creator types their name in, after the
+// link already exists (so it stays accurate without re-creating the chat).
+function refreshOwnerLink() {
+  if (!currentRoom) return;
+  const name = ownerNameInput.value.trim();
+  try { localStorage.setItem(OWNER_NAME_KEY, name); } catch {}
+  currentLink = buildLink(currentRoom, currentKeyB64, name);
+  linkCode.textContent = currentLink;
+  document.getElementById("qrWrap").innerHTML = "";
+  new QRCode(document.getElementById("qrWrap"), { text: currentLink, width: 180, height: 180, colorDark: "#1b1e24", colorLight: "#ffffff" });
+  upsertChat({ room: currentRoom, link: currentLink, myName: name || DEFAULT_OWNER_NAME });
+  myDisplayName = name || DEFAULT_OWNER_NAME;
+}
 
 function setStatus(dotClass, text) {
   statusDot.className = `dot ${dotClass}`;
@@ -149,14 +212,34 @@ function exportChats() {
     return;
   }
   const code = btoa(unescape(encodeURIComponent(JSON.stringify(list))));
-  const finish = () => alert("Copied your chats to the clipboard.\n\nOn your other device, tap \"Import chats\" and paste it in there.");
-  navigator.clipboard.writeText(code).then(finish).catch(() => {
-    prompt("Copy this code, then paste it into \"Import chats\" on your other device:", code);
-  });
+  exportCode.value = code;
+  exportQrWrap.innerHTML = "";
+  if (code.length <= MAX_QR_CHARS) {
+    exportTooSmallNote.style.display = "none";
+    exportQrWrap.style.display = "flex";
+    new QRCode(exportQrWrap, { text: code, width: 220, height: 220, colorDark: "#1b1e24", colorLight: "#ffffff", correctLevel: QRCode.CorrectLevel.L });
+  } else {
+    exportQrWrap.style.display = "none";
+    exportTooSmallNote.style.display = "block";
+  }
+  exportModal.classList.add("open");
+}
+
+function closeExportModal() {
+  exportModal.classList.remove("open");
 }
 
 function importChats() {
-  const code = prompt("Paste the code from \"Export chats\" on your other device:");
+  importCodeInput.value = "";
+  importModal.classList.add("open");
+}
+
+function closeImportModal() {
+  stopScan();
+  importModal.classList.remove("open");
+}
+
+function runImport(code) {
   if (!code || !code.trim()) return;
   let imported;
   try {
@@ -180,7 +263,56 @@ function importChats() {
   }
   saveChatsList(Array.from(byRoom.values()));
   renderChatList();
+  closeImportModal();
   alert(added ? `Added ${added} chat${added === 1 ? "" : "s"} to your list.` : "Nothing new to add — you already have all of these.");
+}
+
+// ---------- QR camera scanning (import side only — export just draws one) ----------
+
+async function startScan() {
+  if (scanStream) return;
+  try {
+    scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+  } catch {
+    scanStatus.textContent = "Couldn't access the camera — check your browser's permission, or just paste the code instead.";
+    scanWrap.style.display = "block";
+    return;
+  }
+  scanVideo.srcObject = scanStream;
+  scanWrap.style.display = "block";
+  scanStatus.textContent = "Point the camera at the QR code…";
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d");
+  const tick = () => {
+    if (!scanStream) return; // stopped
+    if (scanVideo.readyState === scanVideo.HAVE_ENOUGH_DATA) {
+      canvas.width = scanVideo.videoWidth;
+      canvas.height = scanVideo.videoHeight;
+      ctx.drawImage(scanVideo, 0, 0, canvas.width, canvas.height);
+      const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const result = jsQR(imageData.data, canvas.width, canvas.height);
+      if (result && result.data) {
+        scanStatus.textContent = "Got it!";
+        const code = result.data;
+        stopScan();
+        runImport(code);
+        return;
+      }
+    }
+    scanRAF = requestAnimationFrame(tick);
+  };
+  scanRAF = requestAnimationFrame(tick);
+}
+
+function stopScan() {
+  if (scanRAF) cancelAnimationFrame(scanRAF);
+  scanRAF = null;
+  if (scanStream) {
+    scanStream.getTracks().forEach((t) => t.stop());
+    scanStream = null;
+  }
+  scanVideo.srcObject = null;
+  scanWrap.style.display = "none";
 }
 
 // ---------- "Is the other person currently in this chat?" status dots ----------
@@ -377,9 +509,15 @@ async function createChat() {
     const res = await fetch("/new-room");
     const { room: newRoom } = await res.json();
     const keyB64 = sodium.to_base64(key, sodium.base64_variants.URLSAFE_NO_PADDING);
-    currentLink = `${location.origin}/c/${newRoom}#${keyB64}`;
+    currentRoom = newRoom;
+    currentKeyB64 = keyB64;
 
-    myDisplayName = DEFAULT_OWNER_NAME;
+    let savedOwnerName = "";
+    try { savedOwnerName = localStorage.getItem(OWNER_NAME_KEY) || ""; } catch {}
+    ownerNameInput.value = savedOwnerName;
+    currentLink = buildLink(newRoom, keyB64, savedOwnerName);
+    myDisplayName = savedOwnerName || DEFAULT_OWNER_NAME;
+
     const defaultLabel = nextChatName();
     amountBar.style.display = "none"; // nothing to show until the other side joins and sends their pick
     amountValue.textContent = "–";
@@ -396,7 +534,7 @@ async function createChat() {
     new QRCode(document.getElementById("qrWrap"), { text: currentLink, width: 180, height: 180, colorDark: "#1b1e24", colorLight: "#ffffff" });
 
     upsertChat({
-      room: newRoom, keyB64, isCreator: true, label: defaultLabel, myName: DEFAULT_OWNER_NAME,
+      room: newRoom, keyB64, isCreator: true, label: defaultLabel, myName: myDisplayName,
       createdAt: Date.now(), link: currentLink,
     });
 
@@ -434,11 +572,15 @@ async function joinFromUrl() {
   // To resume a chat you created or already joined, use it from your list
   // on the home screen instead — that reconnects you as whichever role you
   // were, via openSavedChat() below.
+  const [keyPart, namePart] = hash.split("~");
   pendingRoom = match[1];
-  pendingKeyB64 = hash;
+  pendingKeyB64 = keyPart;
+  const inviterName = namePart ? decodeName(namePart) : "";
 
-  setupTitle.textContent = "You've been invited to a private chat.";
-  setupSub.textContent = "No accounts, no history, nothing kept on any server.";
+  setupTitle.textContent = inviterName
+    ? `${inviterName} invited you to a private, encrypted chat.`
+    : "You've been invited to a private chat.";
+  setupSub.textContent = "No accounts, no history, nothing kept on any server. This chat closes automatically the moment either of you leaves.";
   createBtn.style.display = "none";
   chatListWrap.style.display = "none";
   joinPanel.style.display = "block";

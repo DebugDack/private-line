@@ -60,6 +60,27 @@
 
   .sync-row { display: flex; gap: 8px; margin-top: 10px; }
 
+  .trust-row { display: flex; flex-wrap: wrap; gap: 8px; margin: -16px 0 24px; }
+  .trust-badge { font-size: 11.5px; color: var(--muted); background: var(--panel); border: 1px solid var(--border); border-radius: 999px; padding: 5px 11px; display: inline-flex; align-items: center; gap: 5px; }
+  .trust-badge a { color: var(--muted); text-decoration: underline; }
+  .trust-badge a:hover { color: var(--text); }
+  .owner-name-row { margin-bottom: 16px; }
+
+  .modal-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.6); align-items: center; justify-content: center; padding: 20px; z-index: 50; }
+  .modal-overlay.open { display: flex; }
+  .modal-card { width: 100%; max-width: 420px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 22px; max-height: 90vh; overflow-y: auto; }
+  .modal-card h2 { font-size: 16px; margin: 0 0 6px; }
+  .modal-card p.hint { font-size: 12.5px; color: var(--muted); line-height: 1.5; margin: 0 0 16px; }
+  .modal-qr-wrap { display: flex; justify-content: center; padding: 14px; background: #fff; border-radius: 8px; margin-bottom: 14px; }
+  .modal-code { width: 100%; min-height: 70px; resize: vertical; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; color: var(--accent); font-size: 11.5px; padding: 10px; margin-bottom: 12px; }
+  .modal-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+  .modal-divider { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 11.5px; margin: 16px 0; }
+  .modal-divider::before, .modal-divider::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+  #scanWrap { display: none; margin-bottom: 12px; }
+  #scanVideo { width: 100%; border-radius: 8px; background: #000; }
+  #scanStatus { font-size: 12px; color: var(--muted); margin-top: 6px; text-align: center; }
+  .modal-close-row { display: flex; justify-content: flex-end; margin-top: 4px; }
+
   .text-input { width: 100%; padding: 11px 13px; border-radius: 7px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-family: inherit; font-size: 13.5px; }
   .text-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
@@ -129,6 +150,11 @@
   <div class="wordmark"><span class="dot"></span><span class="mono">PRIVATE LINE</span></div>
   <h1 id="setupTitle">Open a chat nobody else can read.</h1>
   <p class="sub" id="setupSub">No accounts, no history, nothing kept on any server. Share one link — it closes the moment either of you leaves.</p>
+  <div class="trust-row">
+    <span class="trust-badge">🔒 End-to-end encrypted</span>
+    <span class="trust-badge">🗑️ No accounts or history</span>
+    <span class="trust-badge"><a href="https://github.com/DebugDack/private-line" target="_blank" rel="noopener">📖 Open-source — view the code</a></span>
+  </div>
 
   <div id="chatListWrap" style="display:none;">
     <div class="list-label">YOUR CHATS</div>
@@ -142,6 +168,10 @@
   </div>
 
   <div id="linkPanel">
+    <div class="owner-name-row">
+      <div class="label">Your name (optional — shown to the person you invite, so the link doesn't look anonymous):</div>
+      <input type="text" id="ownerNameInput" class="text-input mono" placeholder="e.g. James" />
+    </div>
     <div class="label">Name this chat (optional — just for your own list, never sent to anyone):</div>
     <input type="text" id="chatLabelInput" class="text-input mono" placeholder="e.g. Mom, Alex..." />
     <div class="label">Send this — it works once:</div>
@@ -161,6 +191,38 @@
       <span class="amount-value mono" id="joinAmountValue">25 g</span>
     </div>
     <button class="primary" id="joinBtn" style="margin-top:16px; width:100%;">Join the chat</button>
+  </div>
+</div>
+
+<div class="modal-overlay" id="exportModal">
+  <div class="modal-card">
+    <h2>Move your chats to another device</h2>
+    <p class="hint">Open "Import chats" on your other device, then scan this QR code with its camera — or copy the code below and paste it there. Nothing is sent to any server either way.</p>
+    <div class="modal-qr-wrap" id="exportQrWrap"></div>
+    <p class="hint" id="exportTooSmallNote" style="display:none;">You have a lot of chats saved, so the QR code is too dense to scan reliably — use the text code below instead.</p>
+    <textarea class="modal-code mono" id="exportCode" readonly></textarea>
+    <div class="modal-actions">
+      <button class="secondary" id="exportCopyBtn">Copy code</button>
+    </div>
+    <div class="modal-close-row"><button class="secondary" id="exportCloseBtn">Done</button></div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="importModal">
+  <div class="modal-card">
+    <h2>Bring in chats from another device</h2>
+    <p class="hint">On your other device, tap "Export chats" — then either scan its QR code with this device's camera, or paste the code it shows you below.</p>
+    <button class="primary" id="scanBtn" style="width:100%;">Scan with camera</button>
+    <div id="scanWrap">
+      <video id="scanVideo" autoplay playsinline muted></video>
+      <div id="scanStatus">Point the camera at the QR code…</div>
+    </div>
+    <div class="modal-divider">or paste the code</div>
+    <textarea class="modal-code mono" id="importCodeInput" placeholder="Paste the code here..."></textarea>
+    <div class="modal-actions">
+      <button class="primary" id="importSubmitBtn">Import</button>
+      <button class="secondary" id="importCloseBtn">Cancel</button>
+    </div>
   </div>
 </div>
 
@@ -188,6 +250,7 @@
 <script src="/socket.io/socket.io.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/libsodium-wrappers/0.7.13/sodium.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jsqr/1.4.0/jsQR.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>
