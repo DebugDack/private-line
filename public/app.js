@@ -35,6 +35,7 @@ document.getElementById("continueBtn").addEventListener("click", () => {
 document.getElementById("attachBtn").addEventListener("click", () => fileInput.click());
 document.getElementById("sendBtn").addEventListener("click", sendText);
 document.getElementById("endBtn").addEventListener("click", endChat);
+document.getElementById("markReadBtn").addEventListener("click", markAsRead);
 textInput.addEventListener("keydown", (e) => { if (e.key === "Enter") sendText(); });
 fileInput.addEventListener("change", sendFile);
 
@@ -103,7 +104,7 @@ async function joinFromUrl() {
 function startSignaling() {
   socket = io();
 
-  socket.on("connect", () => socket.emit("join", room));
+  socket.on("connect", () => socket.emit("join", { room, isCreator }));
 
   socket.on("room-error", (msg) => {
     setStatus("ended", msg);
@@ -112,10 +113,20 @@ function startSignaling() {
 
   socket.on("joined", () => {});
 
-  socket.on("peer-joined", async () => {
+  socket.on("peer-joined", async ({ isReconnect } = {}) => {
+    // A reconnect means our old peer connection is dead weight — drop it and
+    // build a fresh one rather than trying to reuse a broken RTCPeerConnection.
+    if (isReconnect && peerConnection) {
+      peerConnection.close();
+      peerConnection = null;
+      dataChannel = null;
+      setStatus("connecting", "Reconnecting…");
+    }
     await setupPeerConnection();
     if (isCreator) {
-      document.querySelector(".waiting-row span:last-child").textContent = "Other side connected.";
+      if (document.querySelector(".waiting-row span:last-child")) {
+        document.querySelector(".waiting-row span:last-child").textContent = "Other side connected.";
+      }
       dataChannel = peerConnection.createDataChannel("chat");
       wireDataChannel();
       const offer = await peerConnection.createOffer();
@@ -148,6 +159,21 @@ function startSignaling() {
     setStatus("ended", "Line closed");
     addSystemMessage("Line closed.");
     cleanup();
+  });
+
+  // Coming back from the background (switched apps, phone locked, tab
+  // unfocused) — if the live connection didn't survive it, actively try to
+  // pick the chat back up instead of waiting for the grace window to decide.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible") return;
+    if (chatEl.style.display !== "flex") return; // not in a chat right now
+    const broken = !dataChannel || dataChannel.readyState !== "open";
+    if (!broken) return;
+    if (socket.connected) {
+      socket.emit("join", { room, isCreator });
+    } else {
+      socket.connect();
+    }
   });
 }
 
@@ -225,10 +251,10 @@ async function sendText() {
   textInput.value = "";
 }
 
-// Only the guest sends these, and only the creator's UI reacts to them —
-// the creator never reveals their own read status back to the guest.
-async function sendReadReceipt() {
-  if (isCreator) return;
+// Manual only — nothing is sent just because a message was displayed.
+// The other side only ever learns you've read something when you choose
+// to tell them; there's no "delivered"/"unread" signal shown either way.
+async function markAsRead() {
   await sendEncrypted({ type: "read" });
 }
 
@@ -268,9 +294,8 @@ function cleanup() {
 function handleIncoming(msg) {
   if (msg.type === "text") {
     addBubble(msg.text, "them", msg.name);
-    sendReadReceipt(); // guest only; no-op for the creator
   } else if (msg.type === "read") {
-    if (isCreator && lastMineRow) {
+    if (lastMineRow) {
       const seen = document.createElement("div");
       seen.className = "timestamp";
       seen.textContent = "Seen";
