@@ -1,0 +1,13 @@
+{
+  "name": "private-chat",
+  "version": "1.0.0",
+  "description": "Peer-to-peer, end-to-end encrypted, no-log chat with shareable links.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "socket.io": "^4.7.5"
+  }
+}

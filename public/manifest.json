@@ -1,0 +1,11 @@
+{
+  "name": "Private Line",
+  "short_name": "Private Line",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#1b1e24",
+  "theme_color": "#1b1e24",
+  "icons": [
+    { "src": "/icon.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
