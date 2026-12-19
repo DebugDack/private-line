@@ -126,7 +126,12 @@ io.on("connection", (socket) => {
     if (!r) return;
 
     // Don't tell the other side yet — give this slot a grace window to
-    // reconnect (phone locked, app switched, brief network drop).
+    // reconnect (phone locked, app switched, brief network drop). The room
+    // itself is NEVER deleted here, however long both sides stay away — the
+    // same link has to keep working to rejoin whenever either of them comes
+    // back, no matter how much time passed. A room is only ever removed by
+    // an explicit "end-chat" (or by the process restarting, which wipes
+    // everything in memory regardless).
     r.timers[myRole] = setTimeout(() => {
       const current = rooms.get(joinedRoom);
       if (!current) return;
@@ -135,9 +140,6 @@ io.on("connection", (socket) => {
       const otherRole = myRole === "creator" ? "guest" : "creator";
       if (current[otherRole]) {
         io.to(current[otherRole]).emit("peer-left");
-      }
-      if (!current.creator && !current.guest) {
-        rooms.delete(joinedRoom);
       }
     }, GRACE_MS);
   });
