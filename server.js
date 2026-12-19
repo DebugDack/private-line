@@ -63,7 +63,7 @@ io.on("connection", (socket) => {
     if (r[role] && r[role] !== socket.id && io.sockets.sockets.get(r[role])) {
       socket.emit(
         "room-error",
-        "You're already connected to this line somewhere else (another tab, or it's still open elsewhere). Close that one, or wait a bit and try again."
+        "You're already connected to this chat somewhere else (another tab, or it's still open elsewhere). Close that one, or wait a bit and try again."
       );
       return;
     }
