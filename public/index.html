@@ -88,10 +88,14 @@
   #header { display: flex; justify-content: space-between; align-items: center; padding: 14px 20px; border-bottom: 1px solid var(--border); background: var(--panel); gap: 10px; }
   #statusLine { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
 
-  #amountBar { display: flex; align-items: center; gap: 12px; padding: 8px 20px; border-bottom: 1px solid var(--border); background: var(--panel-alt); }
+  #amountBar { display: none; align-items: center; gap: 12px; padding: 8px 20px; border-bottom: 1px solid var(--border); background: var(--panel-alt); }
   #amountBar .amount-label { font-size: 11.5px; color: var(--muted); flex-shrink: 0; white-space: nowrap; }
-  #amountBar input[type="range"] { flex: 1; accent-color: var(--accent); }
-  #amountBar .amount-value { font-size: 13px; color: var(--text); font-weight: 500; min-width: 44px; text-align: right; flex-shrink: 0; }
+  #amountBar .amount-value { font-size: 13px; color: var(--text); font-weight: 500; flex-shrink: 0; }
+  #homeBtn { padding: 8px 12px; font-size: 15px; line-height: 1; }
+
+  .amount-picker { display: flex; align-items: center; gap: 12px; margin-top: 4px; }
+  .amount-picker input[type="range"] { flex: 1; accent-color: var(--accent); }
+  .amount-picker .amount-value { font-size: 13px; color: var(--text); font-weight: 500; min-width: 44px; text-align: right; flex-shrink: 0; }
   #messages { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 14px; max-width: 680px; width: 100%; margin: 0 auto; }
   .row { display: flex; flex-direction: column; max-width: 72%; }
   .row.me { align-self: flex-end; align-items: flex-end; }
@@ -140,21 +144,26 @@
   <div id="joinPanel">
     <div class="label">Your name (optional — they'll see it, but you don't have to set one):</div>
     <input type="text" id="joinNameInput" class="text-input mono" placeholder="Your name" />
-    <button class="primary" id="joinBtn" style="margin-top:4px; width:100%;">Join the chat</button>
+    <div class="label" style="margin-top:16px;">Pick a number (1–50 g) — they'll see this:</div>
+    <div class="amount-picker">
+      <input type="range" id="joinAmountSlider" min="1" max="50" step="1" value="25" />
+      <span class="amount-value mono" id="joinAmountValue">25 g</span>
+    </div>
+    <button class="primary" id="joinBtn" style="margin-top:16px; width:100%;">Join the chat</button>
   </div>
 </div>
 
 <div id="chatScreen">
   <div id="header">
+    <button class="secondary" id="homeBtn" title="Back to your chats — this won't end the chat">⌂</button>
     <span class="mono" style="font-size:13px;">PRIVATE LINE</span>
     <div id="statusLine"><span class="dot connecting" id="statusDot"></span><span id="statusText">Connecting…</span></div>
     <button class="secondary" id="markReadBtn">Mark read</button>
     <button class="danger" id="endBtn">End chat</button>
   </div>
-  <div id="amountBar" title="Only visible to you — this never gets sent to the other person">
-    <span class="amount-label mono">Only you see this</span>
-    <input type="range" id="amountSlider" min="1" max="50" step="1" value="25" />
-    <span class="amount-value mono" id="amountValue">25 g</span>
+  <div id="amountBar">
+    <span class="amount-label mono">Their pick</span>
+    <span class="amount-value mono" id="amountValue">–</span>
   </div>
   <div id="messages"></div>
   <div id="inputBar">

@@ -11,9 +11,10 @@
 // your device except as the display name sent to the other person once you
 // actually join.
 //
-// The "only you see this" slider is the same story: its value is only ever
-// read from/written to this chat's entry in localStorage. It is never put
-// into any message, so the other person's app never even knows it exists.
+// The 1–50g picker: the GUEST sets this (next to their name) before joining,
+// and it IS sent to the person who created the chat, once connected — that's
+// the one thing in this whole app that deliberately crosses over. The
+// creator only ever sees a readout of it, never a control to set their own.
 
 const CHUNK_SIZE = 12000;
 const DEFAULT_OWNER_NAME = "JimmySmåSure";
@@ -31,6 +32,7 @@ let incomingFile = null;
 let lastMineRow = null; // the most recent "me" bubble row, for stamping Seen
 let pendingRoom = null;
 let pendingKeyB64 = null;
+let myAmount = DEFAULT_AMOUNT; // only meaningful when joining as a guest — this is what gets sent
 let busy = false; // guards against a double-tap starting two overlapping setups
 let visibilityHandler = null; // only one of these should ever be listening at a time
 
@@ -53,8 +55,11 @@ const statusText = document.getElementById("statusText");
 const messagesEl = document.getElementById("messages");
 const textInput = document.getElementById("textInput");
 const fileInput = document.getElementById("fileInput");
-const amountSlider = document.getElementById("amountSlider");
+const amountBar = document.getElementById("amountBar");
 const amountValue = document.getElementById("amountValue");
+const joinAmountSlider = document.getElementById("joinAmountSlider");
+const joinAmountValue = document.getElementById("joinAmountValue");
+const homeBtn = document.getElementById("homeBtn");
 
 createBtn.addEventListener("click", createChat);
 document.getElementById("copyBtn").addEventListener("click", copyLink);
@@ -72,10 +77,10 @@ fileInput.addEventListener("change", sendFile);
 chatLabelInput.addEventListener("input", () => {
   if (room) upsertChat({ room, label: chatLabelInput.value.trim() });
 });
-amountSlider.addEventListener("input", () => {
-  amountValue.textContent = `${amountSlider.value} g`;
-  if (room) upsertChat({ room, amount: Number(amountSlider.value) });
+joinAmountSlider.addEventListener("input", () => {
+  joinAmountValue.textContent = `${joinAmountSlider.value} g`;
 });
+homeBtn.addEventListener("click", goHome);
 
 let currentLink = "";
 
@@ -181,10 +186,26 @@ function resetSetupScreen() {
   renderChatList();
 }
 
+// Step back to the home/list screen without touching the live connection —
+// the chat stays open in the background exactly like switching away from
+// this tab would, and nothing ends until "End chat" is pressed.
+function goHome() {
+  chatEl.style.display = "none";
+  setupEl.style.display = "block";
+  resetSetupScreen();
+}
+
 async function openSavedChat(entry) {
   if (busy) return;
   busy = true;
   try {
+    // Already connected to this exact chat (e.g. you pressed Home and came
+    // right back) — just show it again, no need to tear down and reconnect.
+    if (room === entry.room && socket && socket.connected) {
+      setupEl.style.display = "none";
+      chatEl.style.display = "flex";
+      return;
+    }
     await sodiumReady;
     let k;
     try {
@@ -196,8 +217,17 @@ async function openSavedChat(entry) {
     teardownSession(); // only one chat is ever live in this tab at a time
     key = k;
     myDisplayName = entry.myName || "";
-    amountSlider.value = entry.amount ?? DEFAULT_AMOUNT;
-    amountValue.textContent = `${amountSlider.value} g`;
+    myAmount = entry.amount ?? DEFAULT_AMOUNT;
+    // The amount is only ever something the GUEST picks (next to their name,
+    // on the join screen) and sends to the CREATOR to see. So only show the
+    // readout bar if we're the creator and we've actually heard a number
+    // before (shows last-known until a fresh one arrives again).
+    if (entry.isCreator && entry.amount != null) {
+      amountValue.textContent = `${entry.amount} g`;
+      amountBar.style.display = "flex";
+    } else {
+      amountBar.style.display = "none";
+    }
     setupEl.style.display = "none";
     chatEl.style.display = "flex";
     startSignaling(entry.room, entry.isCreator);
@@ -223,8 +253,8 @@ async function createChat() {
 
     myDisplayName = DEFAULT_OWNER_NAME;
     const defaultLabel = nextChatName();
-    amountSlider.value = DEFAULT_AMOUNT;
-    amountValue.textContent = `${DEFAULT_AMOUNT} g`;
+    amountBar.style.display = "none"; // nothing to show until the other side joins and sends their pick
+    amountValue.textContent = "–";
 
     chatLabelInput.value = defaultLabel;
     linkCode.textContent = currentLink;
@@ -303,12 +333,12 @@ async function joinChat() {
     key = k;
     const theRoom = pendingRoom;
     myDisplayName = joinNameInput.value.trim();
-    amountSlider.value = DEFAULT_AMOUNT;
-    amountValue.textContent = `${DEFAULT_AMOUNT} g`;
+    myAmount = Number(joinAmountSlider.value); // this is what gets sent to the other side, once connected
+    amountBar.style.display = "none"; // the readout is for the creator to see what you picked, not for you
 
     upsertChat({
       room: theRoom, keyB64: pendingKeyB64, isCreator: false, label: nextChatName(),
-      myName: myDisplayName, createdAt: Date.now(), link: location.href,
+      myName: myDisplayName, amount: myAmount, createdAt: Date.now(), link: location.href,
     });
 
     history.replaceState(null, "", "/"); // stop keeping the secret key sitting in the visible URL
@@ -443,7 +473,14 @@ async function setupPeerConnection() {
 }
 
 function wireDataChannel() {
-  dataChannel.onopen = () => setStatus("connected", "Connected · end-to-end encrypted");
+  dataChannel.onopen = () => {
+    setStatus("connected", "Connected · end-to-end encrypted");
+    // Only the guest ever has a number to report — send it once the channel
+    // is actually open (including after a reconnect, so it's never stale).
+    if (!isCreator) {
+      sendEncrypted({ type: "meta", amount: myAmount });
+    }
+  };
   dataChannel.onmessage = async (e) => {
     const envelope = JSON.parse(e.data);
     const plaintext = await decrypt(envelope);
@@ -570,6 +607,12 @@ function handleIncoming(msg) {
       seen.className = "timestamp";
       seen.textContent = "Seen";
       lastMineRow.appendChild(seen);
+    }
+  } else if (msg.type === "meta") {
+    if (typeof msg.amount === "number") {
+      amountValue.textContent = `${msg.amount} g`;
+      amountBar.style.display = "flex";
+      if (room) upsertChat({ room, amount: msg.amount });
     }
   } else if (msg.type === "file-meta") {
     incomingFile = { name: msg.name, mime: msg.mime, size: msg.size, chunks: new Array(msg.totalChunks) };
