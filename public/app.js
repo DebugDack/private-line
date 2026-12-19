@@ -32,6 +32,7 @@ let incomingFile = null;
 let lastMineRow = null; // the most recent "me" bubble row, for stamping Seen
 let pendingRoom = null;
 let pendingKeyB64 = null;
+let expandedLinks = new Set(); // room ids whose "resend the link" box is currently open
 let myAmount = DEFAULT_AMOUNT; // only meaningful when joining as a guest — this is what gets sent
 let busy = false; // guards against a double-tap starting two overlapping setups
 let visibilityHandler = null; // only one of these should ever be listening at a time
@@ -137,6 +138,9 @@ function renderChatList() {
     const row = document.createElement("div");
     row.className = "chat-row";
 
+    const top = document.createElement("div");
+    top.className = "chat-row-top";
+
     const main = document.createElement("div");
     main.className = "chat-row-main";
     const label = document.createElement("div");
@@ -158,6 +162,16 @@ function renderChatList() {
       const newLabel = prompt("Name this chat:", c.label || "");
       if (newLabel !== null) upsertChat({ room: c.room, label: newLabel.trim() });
     });
+    const isOpen = expandedLinks.has(c.room);
+    const linkBtn = document.createElement("button");
+    linkBtn.textContent = isOpen ? "Hide" : "Link";
+    linkBtn.title = isOpen ? "Hide the link" : "Show the link again, to resend it";
+    linkBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (expandedLinks.has(c.room)) expandedLinks.delete(c.room);
+      else expandedLinks.add(c.room);
+      renderChatList();
+    });
     const delBtn = document.createElement("button");
     delBtn.textContent = "×";
     delBtn.title = "Remove from your list";
@@ -168,10 +182,34 @@ function renderChatList() {
       }
     });
     actions.appendChild(renameBtn);
+    actions.appendChild(linkBtn);
     actions.appendChild(delBtn);
 
-    row.appendChild(main);
-    row.appendChild(actions);
+    top.appendChild(main);
+    top.appendChild(actions);
+    row.appendChild(top);
+
+    if (isOpen && c.link) {
+      const linkBox = document.createElement("div");
+      linkBox.className = "chat-row-linkbox";
+      linkBox.addEventListener("click", (e) => e.stopPropagation());
+      const code = document.createElement("code");
+      code.className = "mono";
+      code.textContent = c.link;
+      const copyBtn = document.createElement("button");
+      copyBtn.textContent = "Copy";
+      copyBtn.addEventListener("click", () => {
+        navigator.clipboard.writeText(c.link).then(() => {
+          const original = copyBtn.textContent;
+          copyBtn.textContent = "Copied";
+          setTimeout(() => { copyBtn.textContent = original; }, 1500);
+        });
+      });
+      linkBox.appendChild(code);
+      linkBox.appendChild(copyBtn);
+      row.appendChild(linkBox);
+    }
+
     row.addEventListener("click", () => openSavedChat(c));
     chatListEl.appendChild(row);
   }
