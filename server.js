@@ -49,6 +49,22 @@ app.get("/new-room", (req, res) => {
   res.json({ room: id });
 });
 
+// Tells the "Your chats" list, for each room, whether the creator and/or
+// guest currently have a live connection — just presence (a socket id that's
+// actually connected right now), nothing about messages or identity.
+app.get("/rooms-status", (req, res) => {
+  const ids = String(req.query.rooms || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const result = {};
+  for (const id of ids) {
+    const r = rooms.get(id);
+    result[id] = {
+      creator: !!(r && r.creator && io.sockets.sockets.get(r.creator)),
+      guest: !!(r && r.guest && io.sockets.sockets.get(r.guest)),
+    };
+  }
+  res.json(result);
+});
+
 io.on("connection", (socket) => {
   let joinedRoom = null;
   let myRole = null; // "creator" | "guest"
