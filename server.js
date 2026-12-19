@@ -61,7 +61,10 @@ io.on("connection", (socket) => {
     // into their own slot) — this is a real conflict, e.g. the link opened in
     // a third place.
     if (r[role] && r[role] !== socket.id && io.sockets.sockets.get(r[role])) {
-      socket.emit("room-error", "This chat already has someone in that role.");
+      socket.emit(
+        "room-error",
+        "You're already connected to this line somewhere else (another tab, or it's still open elsewhere). Close that one, or wait a bit and try again."
+      );
       return;
     }
 
