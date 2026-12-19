@@ -25,6 +25,8 @@ let incomingFile = null;
 let lastMineRow = null; // the most recent "me" bubble row, for stamping Seen
 let pendingRoom = null;
 let pendingKeyB64 = null;
+let busy = false; // guards against a double-tap starting two overlapping setups
+let visibilityHandler = null; // only one of these should ever be listening at a time
 
 const setupEl = document.getElementById("setup");
 const setupTitle = document.getElementById("setupTitle");
@@ -39,6 +41,7 @@ const linkCode = document.getElementById("linkCode");
 const qrCanvas = document.getElementById("qrCanvas");
 const joinPanel = document.getElementById("joinPanel");
 const joinNameInput = document.getElementById("joinNameInput");
+const joinBtn = document.getElementById("joinBtn");
 const statusDot = document.getElementById("statusDot");
 const statusText = document.getElementById("statusText");
 const messagesEl = document.getElementById("messages");
@@ -51,7 +54,7 @@ document.getElementById("continueBtn").addEventListener("click", () => {
   setupEl.style.display = "none";
   chatEl.style.display = "flex";
 });
-document.getElementById("joinBtn").addEventListener("click", joinChat);
+joinBtn.addEventListener("click", joinChat);
 document.getElementById("attachBtn").addEventListener("click", () => fileInput.click());
 document.getElementById("sendBtn").addEventListener("click", sendText);
 document.getElementById("endBtn").addEventListener("click", endChat);
@@ -156,52 +159,64 @@ function resetSetupScreen() {
 }
 
 async function openSavedChat(entry) {
-  await sodiumReady;
+  if (busy) return;
+  busy = true;
   try {
-    key = sodium.from_base64(entry.keyB64, sodium.base64_variants.URLSAFE_NO_PADDING);
-  } catch {
-    alert("This saved line looks corrupted and can't be reopened.");
-    return;
+    await sodiumReady;
+    let k;
+    try {
+      k = sodium.from_base64(entry.keyB64, sodium.base64_variants.URLSAFE_NO_PADDING);
+    } catch {
+      alert("This saved line looks corrupted and can't be reopened.");
+      return;
+    }
+    key = k;
+    myDisplayName = entry.myName || "";
+    setupEl.style.display = "none";
+    chatEl.style.display = "flex";
+    startSignaling(entry.room, entry.isCreator);
+  } finally {
+    busy = false;
   }
-  room = entry.room;
-  isCreator = entry.isCreator;
-  myDisplayName = entry.myName || "";
-  setupEl.style.display = "none";
-  chatEl.style.display = "flex";
-  startSignaling();
 }
 
 // ---------- Setup: creating or joining a room ----------
 
 async function createChat() {
-  await sodiumReady;
-  key = sodium.randombytes_buf(32);
-  const res = await fetch("/new-room");
-  const { room: newRoom } = await res.json();
-  const keyB64 = sodium.to_base64(key, sodium.base64_variants.URLSAFE_NO_PADDING);
-  currentLink = `${location.origin}/c/${newRoom}#${keyB64}`;
+  if (busy) return; // a double-tap must not fire this twice — that would create two
+  busy = true;       // rooms and race two "join" calls against each other
+  createBtn.disabled = true;
+  try {
+    await sodiumReady;
+    key = sodium.randombytes_buf(32);
+    const res = await fetch("/new-room");
+    const { room: newRoom } = await res.json();
+    const keyB64 = sodium.to_base64(key, sodium.base64_variants.URLSAFE_NO_PADDING);
+    currentLink = `${location.origin}/c/${newRoom}#${keyB64}`;
 
-  room = newRoom;
-  isCreator = true;
-  myDisplayName = DEFAULT_OWNER_NAME;
+    myDisplayName = DEFAULT_OWNER_NAME;
 
-  chatLabelInput.value = "";
-  linkCode.textContent = currentLink;
-  linkPanel.style.display = "block";
-  joinPanel.style.display = "none";
+    chatLabelInput.value = "";
+    linkCode.textContent = currentLink;
+    linkPanel.style.display = "block";
+    joinPanel.style.display = "none";
 
-  // Draw QR code (works offline too since qrcode.js just draws to canvas)
-  qrCanvas.width = 180;
-  qrCanvas.height = 180;
-  document.getElementById("qrWrap").innerHTML = "";
-  new QRCode(document.getElementById("qrWrap"), { text: currentLink, width: 180, height: 180, colorDark: "#1b1e24", colorLight: "#ffffff" });
+    // Draw QR code (works offline too since qrcode.js just draws to canvas)
+    qrCanvas.width = 180;
+    qrCanvas.height = 180;
+    document.getElementById("qrWrap").innerHTML = "";
+    new QRCode(document.getElementById("qrWrap"), { text: currentLink, width: 180, height: 180, colorDark: "#1b1e24", colorLight: "#ffffff" });
 
-  upsertChat({
-    room, keyB64, isCreator: true, label: "", myName: DEFAULT_OWNER_NAME,
-    createdAt: Date.now(), link: currentLink,
-  });
+    upsertChat({
+      room: newRoom, keyB64, isCreator: true, label: "", myName: DEFAULT_OWNER_NAME,
+      createdAt: Date.now(), link: currentLink,
+    });
 
-  startSignaling();
+    startSignaling(newRoom, true);
+  } finally {
+    busy = false;
+    createBtn.disabled = false;
+  }
 }
 
 function copyLink() {
@@ -242,39 +257,55 @@ async function joinFromUrl() {
 }
 
 async function joinChat() {
-  await sodiumReady;
+  if (busy) return;
+  busy = true;
+  joinBtn.disabled = true;
   try {
-    key = sodium.from_base64(pendingKeyB64, sodium.base64_variants.URLSAFE_NO_PADDING);
-  } catch {
-    alert("This link's encryption key looks broken.");
-    return;
+    await sodiumReady;
+    let k;
+    try {
+      k = sodium.from_base64(pendingKeyB64, sodium.base64_variants.URLSAFE_NO_PADDING);
+    } catch {
+      alert("This link's encryption key looks broken.");
+      return;
+    }
+    key = k;
+    const theRoom = pendingRoom;
+    myDisplayName = joinNameInput.value.trim();
+
+    upsertChat({
+      room: theRoom, keyB64: pendingKeyB64, isCreator: false, label: "",
+      myName: myDisplayName, createdAt: Date.now(), link: location.href,
+    });
+
+    history.replaceState(null, "", "/"); // stop keeping the secret key sitting in the visible URL
+    setupEl.style.display = "none";
+    chatEl.style.display = "flex";
+    startSignaling(theRoom, false);
+  } finally {
+    busy = false;
+    joinBtn.disabled = false;
   }
-  room = pendingRoom;
-  isCreator = false;
-  myDisplayName = joinNameInput.value.trim();
-
-  upsertChat({
-    room, keyB64: pendingKeyB64, isCreator: false, label: "",
-    myName: myDisplayName, createdAt: Date.now(), link: location.href,
-  });
-
-  history.replaceState(null, "", "/"); // stop keeping the secret key sitting in the visible URL
-  setupEl.style.display = "none";
-  chatEl.style.display = "flex";
-  startSignaling();
 }
 
 // ---------- Signaling + WebRTC ----------
 
-function startSignaling() {
+function startSignaling(myRoom, myIsCreator) {
+  // myRoom/myIsCreator are captured here and used directly in every handler
+  // below, instead of re-reading the shared `room`/`isCreator` globals later —
+  // that's what keeps this session's join from ever being corrupted by a
+  // second create/join happening (double-tap, or reopening another saved
+  // line) while this one is still connecting.
+  room = myRoom;
+  isCreator = myIsCreator;
   socket = io();
 
-  socket.on("connect", () => socket.emit("join", { room, isCreator }));
+  socket.on("connect", () => socket.emit("join", { room: myRoom, isCreator: myIsCreator }));
 
   socket.on("room-error", (msg) => {
     setStatus("ended", msg);
     alert(msg);
-    if (room) removeChatFromList(room);
+    removeChatFromList(myRoom);
     cleanup();
     chatEl.style.display = "none";
     setupEl.style.display = "block";
@@ -293,7 +324,7 @@ function startSignaling() {
       setStatus("connecting", "Reconnecting…");
     }
     await setupPeerConnection();
-    if (isCreator) {
+    if (myIsCreator) {
       if (document.querySelector(".waiting-row span:last-child")) {
         document.querySelector(".waiting-row span:last-child").textContent = "Other side connected.";
       }
@@ -301,7 +332,7 @@ function startSignaling() {
       wireDataChannel();
       const offer = await peerConnection.createOffer();
       await peerConnection.setLocalDescription(offer);
-      socket.emit("signal", { room, data: { type: "offer", sdp: offer } });
+      socket.emit("signal", { room: myRoom, data: { type: "offer", sdp: offer } });
     }
   });
 
@@ -311,7 +342,7 @@ function startSignaling() {
       await peerConnection.setRemoteDescription(data.sdp);
       const answer = await peerConnection.createAnswer();
       await peerConnection.setLocalDescription(answer);
-      socket.emit("signal", { room, data: { type: "answer", sdp: answer } });
+      socket.emit("signal", { room: myRoom, data: { type: "answer", sdp: answer } });
     } else if (data.type === "answer") {
       await peerConnection.setRemoteDescription(data.sdp);
     } else if (data.type === "candidate") {
@@ -328,24 +359,29 @@ function startSignaling() {
   socket.on("chat-ended", () => {
     setStatus("ended", "Line closed");
     addSystemMessage("Line closed.");
-    if (room) removeChatFromList(room);
+    removeChatFromList(myRoom);
     cleanup();
   });
 
   // Coming back from the background (switched apps, phone locked, tab
   // unfocused) — if the live connection didn't survive it, actively try to
   // pick the chat back up instead of waiting for the grace window to decide.
-  document.addEventListener("visibilitychange", () => {
+  // Only one of these should ever be listening at a time, so drop any
+  // previous one first instead of letting them stack up across chats opened
+  // in the same page load.
+  if (visibilityHandler) document.removeEventListener("visibilitychange", visibilityHandler);
+  visibilityHandler = () => {
     if (document.visibilityState !== "visible") return;
     if (chatEl.style.display !== "flex") return; // not in a chat right now
     const broken = !dataChannel || dataChannel.readyState !== "open";
     if (!broken) return;
     if (socket.connected) {
-      socket.emit("join", { room, isCreator });
+      socket.emit("join", { room: myRoom, isCreator: myIsCreator });
     } else {
       socket.connect();
     }
-  });
+  };
+  document.addEventListener("visibilitychange", visibilityHandler);
 }
 
 async function setupPeerConnection() {
