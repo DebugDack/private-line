@@ -58,15 +58,34 @@
   button.secondary:hover { border-color: var(--muted); }
   button.danger { background: transparent; color: var(--danger); border: 1px solid var(--danger); }
 
+  .text-input { width: 100%; padding: 11px 13px; border-radius: 7px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-family: inherit; font-size: 13.5px; }
+  .text-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+  #chatListWrap { width: 100%; margin-bottom: 22px; }
+  .list-label { font-size: 11.5px; color: var(--muted); letter-spacing: .06em; margin-bottom: 8px; }
+  .chat-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); margin-bottom: 8px; cursor: pointer; }
+  .chat-row:hover { border-color: var(--muted); }
+  .chat-row-main { overflow: hidden; }
+  .chat-row-label { font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chat-row-meta { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+  .chat-row-actions { display: flex; gap: 4px; flex-shrink: 0; }
+  .chat-row-actions button { padding: 6px 9px; font-size: 13px; background: transparent; border: 1px solid var(--border); color: var(--muted); border-radius: 6px; }
+  .chat-row-actions button:hover { color: var(--text); border-color: var(--muted); }
+
   #linkPanel { display: none; margin-top: 28px; border: 1px solid var(--border); border-radius: 10px; padding: 20px; background: var(--panel); }
-  #linkPanel .label { font-size: 12px; color: var(--muted); margin-bottom: 10px; }
+  #linkPanel .label { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+  #chatLabelInput { margin-bottom: 18px; }
   #linkCode { display: block; font-size: 12.5px; word-break: break-all; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 12px; color: var(--accent); margin-bottom: 12px; }
   .link-actions { display: flex; gap: 8px; margin-bottom: 18px; }
   #qrWrap { display: flex; justify-content: center; padding: 14px; background: #fff; border-radius: 8px; margin-bottom: 18px; }
   .waiting-row { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); margin-bottom: 16px; }
 
+  #joinPanel { display: none; margin-top: 8px; border: 1px solid var(--border); border-radius: 10px; padding: 20px; background: var(--panel); }
+  #joinPanel .label { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+  #joinNameInput { margin-bottom: 16px; }
+
   #chatScreen { display: none; flex-direction: column; height: 100vh; }
-  #header { display: flex; justify-content: space-between; align-items: center; padding: 14px 20px; border-bottom: 1px solid var(--border); background: var(--panel); }
+  #header { display: flex; justify-content: space-between; align-items: center; padding: 14px 20px; border-bottom: 1px solid var(--border); background: var(--panel); gap: 10px; }
   #statusLine { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
   #messages { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 14px; max-width: 680px; width: 100%; margin: 0 auto; }
   .row { display: flex; flex-direction: column; max-width: 72%; }
@@ -92,17 +111,31 @@
 
 <div id="setup">
   <div class="wordmark"><span class="dot"></span><span class="mono">PRIVATE LINE</span></div>
-  <h1>Open a line nobody else can read.</h1>
-  <p class="sub">No accounts, no history, nothing kept on any server. Share one link — it closes the moment either of you leaves.</p>
-  <button class="primary" id="createBtn">Open a line</button>
+  <h1 id="setupTitle">Open a line nobody else can read.</h1>
+  <p class="sub" id="setupSub">No accounts, no history, nothing kept on any server. Share one link — it closes the moment either of you leaves.</p>
+
+  <div id="chatListWrap" style="display:none;">
+    <div class="list-label">YOUR LINES</div>
+    <div id="chatList"></div>
+  </div>
+
+  <button class="primary" id="createBtn">+ New line</button>
 
   <div id="linkPanel">
+    <div class="label">Name this line (optional — just for your own list, never sent to anyone):</div>
+    <input type="text" id="chatLabelInput" class="text-input mono" placeholder="e.g. Mom, Alex..." />
     <div class="label">Send this — it works once:</div>
     <code id="linkCode" class="mono"></code>
     <div class="link-actions"><button class="secondary" id="copyBtn">Copy link</button></div>
     <div id="qrWrap"><canvas id="qrCanvas"></canvas></div>
     <div class="waiting-row"><span class="dot connecting"></span><span>Waiting for the other side…</span></div>
     <button class="primary" id="continueBtn">Go to the line</button>
+  </div>
+
+  <div id="joinPanel">
+    <div class="label">Your name (optional — they'll see it, but you don't have to set one):</div>
+    <input type="text" id="joinNameInput" class="text-input mono" placeholder="Your name" />
+    <button class="primary" id="joinBtn" style="margin-top:4px; width:100%;">Join the line</button>
   </div>
 </div>
 

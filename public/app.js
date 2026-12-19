@@ -3,47 +3,172 @@
 // memory except inside the URL fragment (after #), which browsers never send
 // to any server. The signaling server only ever sees WebRTC handshake junk,
 // never your key, messages, or files.
+//
+// "Your lines" list: there is still no server-side storage of any kind. The
+// list of chats you see below is saved only in THIS browser's localStorage —
+// it's a private address book that lives on this one device/browser, not
+// synced anywhere. A line's name, and the name you go by in it, never leave
+// your device except as the display name sent to the other person once you
+// actually join.
 
 const CHUNK_SIZE = 12000;
-const OWNER_NAME = "JimmySmåSure";
+const DEFAULT_OWNER_NAME = "JimmySmåSure";
+const CHATS_KEY = "privateLineChats";
 
 let sodiumReady = sodium.ready;
 let socket, peerConnection, dataChannel;
 let key = null;
 let room = null;
 let isCreator = false;
+let myDisplayName = "";
 let incomingFile = null;
 let lastMineRow = null; // the most recent "me" bubble row, for stamping Seen
+let pendingRoom = null;
+let pendingKeyB64 = null;
 
 const setupEl = document.getElementById("setup");
+const setupTitle = document.getElementById("setupTitle");
+const setupSub = document.getElementById("setupSub");
+const chatListWrap = document.getElementById("chatListWrap");
+const chatListEl = document.getElementById("chatList");
+const createBtn = document.getElementById("createBtn");
 const chatEl = document.getElementById("chatScreen");
 const linkPanel = document.getElementById("linkPanel");
+const chatLabelInput = document.getElementById("chatLabelInput");
 const linkCode = document.getElementById("linkCode");
 const qrCanvas = document.getElementById("qrCanvas");
+const joinPanel = document.getElementById("joinPanel");
+const joinNameInput = document.getElementById("joinNameInput");
 const statusDot = document.getElementById("statusDot");
 const statusText = document.getElementById("statusText");
 const messagesEl = document.getElementById("messages");
 const textInput = document.getElementById("textInput");
 const fileInput = document.getElementById("fileInput");
 
-document.getElementById("createBtn").addEventListener("click", createChat);
+createBtn.addEventListener("click", createChat);
 document.getElementById("copyBtn").addEventListener("click", copyLink);
 document.getElementById("continueBtn").addEventListener("click", () => {
   setupEl.style.display = "none";
   chatEl.style.display = "flex";
 });
+document.getElementById("joinBtn").addEventListener("click", joinChat);
 document.getElementById("attachBtn").addEventListener("click", () => fileInput.click());
 document.getElementById("sendBtn").addEventListener("click", sendText);
 document.getElementById("endBtn").addEventListener("click", endChat);
 document.getElementById("markReadBtn").addEventListener("click", markAsRead);
 textInput.addEventListener("keydown", (e) => { if (e.key === "Enter") sendText(); });
 fileInput.addEventListener("change", sendFile);
+chatLabelInput.addEventListener("input", () => {
+  if (room) upsertChat({ room, label: chatLabelInput.value.trim() });
+});
 
 let currentLink = "";
 
 function setStatus(dotClass, text) {
   statusDot.className = `dot ${dotClass}`;
   statusText.textContent = text;
+}
+
+// ---------- Local "your lines" list (localStorage only — never sent anywhere) ----------
+
+function loadChats() {
+  try { return JSON.parse(localStorage.getItem(CHATS_KEY) || "[]"); }
+  catch { return []; }
+}
+
+function saveChatsList(list) {
+  try { localStorage.setItem(CHATS_KEY, JSON.stringify(list)); } catch {}
+}
+
+function getChat(roomId) {
+  return loadChats().find((c) => c.room === roomId);
+}
+
+function upsertChat(entry) {
+  const list = loadChats();
+  const i = list.findIndex((c) => c.room === entry.room);
+  if (i >= 0) list[i] = { ...list[i], ...entry };
+  else list.unshift({ createdAt: Date.now(), label: "", myName: "", ...entry });
+  saveChatsList(list);
+  renderChatList();
+}
+
+function removeChatFromList(roomId) {
+  saveChatsList(loadChats().filter((c) => c.room !== roomId));
+  renderChatList();
+}
+
+function renderChatList() {
+  const list = loadChats();
+  chatListWrap.style.display = list.length ? "block" : "none";
+  chatListEl.innerHTML = "";
+  for (const c of list) {
+    const row = document.createElement("div");
+    row.className = "chat-row";
+
+    const main = document.createElement("div");
+    main.className = "chat-row-main";
+    const label = document.createElement("div");
+    label.className = "chat-row-label";
+    label.textContent = c.label || (c.isCreator ? "Untitled line" : "Line you joined");
+    const meta = document.createElement("div");
+    meta.className = "chat-row-meta";
+    meta.textContent = new Date(c.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    main.appendChild(label);
+    main.appendChild(meta);
+
+    const actions = document.createElement("div");
+    actions.className = "chat-row-actions";
+    const renameBtn = document.createElement("button");
+    renameBtn.textContent = "✎";
+    renameBtn.title = "Rename";
+    renameBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const newLabel = prompt("Name this line:", c.label || "");
+      if (newLabel !== null) upsertChat({ room: c.room, label: newLabel.trim() });
+    });
+    const delBtn = document.createElement("button");
+    delBtn.textContent = "×";
+    delBtn.title = "Remove from your list";
+    delBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (confirm("Remove this from your list? If the line is still open, this won't end it for the other side.")) {
+        removeChatFromList(c.room);
+      }
+    });
+    actions.appendChild(renameBtn);
+    actions.appendChild(delBtn);
+
+    row.appendChild(main);
+    row.appendChild(actions);
+    row.addEventListener("click", () => openSavedChat(c));
+    chatListEl.appendChild(row);
+  }
+}
+
+function resetSetupScreen() {
+  setupTitle.textContent = "Open a line nobody else can read.";
+  setupSub.textContent = "No accounts, no history, nothing kept on any server. Share one link — it closes the moment either of you leaves.";
+  joinPanel.style.display = "none";
+  linkPanel.style.display = "none";
+  createBtn.style.display = "inline-block";
+  renderChatList();
+}
+
+async function openSavedChat(entry) {
+  await sodiumReady;
+  try {
+    key = sodium.from_base64(entry.keyB64, sodium.base64_variants.URLSAFE_NO_PADDING);
+  } catch {
+    alert("This saved line looks corrupted and can't be reopened.");
+    return;
+  }
+  room = entry.room;
+  isCreator = entry.isCreator;
+  myDisplayName = entry.myName || "";
+  setupEl.style.display = "none";
+  chatEl.style.display = "flex";
+  startSignaling();
 }
 
 // ---------- Setup: creating or joining a room ----------
@@ -56,19 +181,26 @@ async function createChat() {
   const keyB64 = sodium.to_base64(key, sodium.base64_variants.URLSAFE_NO_PADDING);
   currentLink = `${location.origin}/c/${newRoom}#${keyB64}`;
 
+  room = newRoom;
+  isCreator = true;
+  myDisplayName = DEFAULT_OWNER_NAME;
+
+  chatLabelInput.value = "";
   linkCode.textContent = currentLink;
   linkPanel.style.display = "block";
+  joinPanel.style.display = "none";
 
   // Draw QR code (works offline too since qrcode.js just draws to canvas)
   qrCanvas.width = 180;
   qrCanvas.height = 180;
-  const qr = new QRCode(document.createElement("div"), { text: currentLink, width: 180, height: 180 });
-  // qrcodejs draws into a div; re-render directly to our canvas via its img/table fallback
   document.getElementById("qrWrap").innerHTML = "";
   new QRCode(document.getElementById("qrWrap"), { text: currentLink, width: 180, height: 180, colorDark: "#1b1e24", colorLight: "#ffffff" });
 
-  isCreator = true;
-  room = newRoom;
+  upsertChat({
+    room, keyB64, isCreator: true, label: "", myName: DEFAULT_OWNER_NAME,
+    createdAt: Date.now(), link: currentLink,
+  });
+
   startSignaling();
 }
 
@@ -84,16 +216,51 @@ function copyLink() {
 async function joinFromUrl() {
   const path = location.pathname;
   const match = path.match(/^\/c\/([A-Za-z0-9_-]+)$/);
-  if (!match) return;
+  if (!match) { renderChatList(); return; }
   const hash = location.hash.slice(1);
   if (!hash) {
     alert("This link is missing its encryption key. It won't work.");
+    renderChatList();
     return;
   }
+
+  // Already have this exact line saved (we're reopening our own link) — skip
+  // the name prompt and just rejoin as whatever we were before.
+  const existing = getChat(match[1]);
+  if (existing) {
+    history.replaceState(null, "", "/");
+    openSavedChat(existing);
+    return;
+  }
+
+  pendingRoom = match[1];
+  pendingKeyB64 = hash;
+
+  setupTitle.textContent = "You've been invited to a private line.";
+  setupSub.textContent = "No accounts, no history, nothing kept on any server.";
+  createBtn.style.display = "none";
+  chatListWrap.style.display = "none";
+  joinPanel.style.display = "block";
+}
+
+async function joinChat() {
   await sodiumReady;
-  key = sodium.from_base64(hash, sodium.base64_variants.URLSAFE_NO_PADDING);
-  room = match[1];
+  try {
+    key = sodium.from_base64(pendingKeyB64, sodium.base64_variants.URLSAFE_NO_PADDING);
+  } catch {
+    alert("This link's encryption key looks broken.");
+    return;
+  }
+  room = pendingRoom;
   isCreator = false;
+  myDisplayName = joinNameInput.value.trim();
+
+  upsertChat({
+    room, keyB64: pendingKeyB64, isCreator: false, label: "",
+    myName: myDisplayName, createdAt: Date.now(), link: location.href,
+  });
+
+  history.replaceState(null, "", "/"); // stop keeping the secret key sitting in the visible URL
   setupEl.style.display = "none";
   chatEl.style.display = "flex";
   startSignaling();
@@ -109,6 +276,11 @@ function startSignaling() {
   socket.on("room-error", (msg) => {
     setStatus("ended", msg);
     alert(msg);
+    if (room) removeChatFromList(room);
+    cleanup();
+    chatEl.style.display = "none";
+    setupEl.style.display = "block";
+    resetSetupScreen();
   });
 
   socket.on("joined", () => {});
@@ -158,6 +330,7 @@ function startSignaling() {
   socket.on("chat-ended", () => {
     setStatus("ended", "Line closed");
     addSystemMessage("Line closed.");
+    if (room) removeChatFromList(room);
     cleanup();
   });
 
@@ -246,7 +419,7 @@ async function sendEncrypted(obj) {
 async function sendText() {
   const text = textInput.value.trim();
   if (!text) return;
-  await sendEncrypted({ type: "text", text, name: isCreator ? OWNER_NAME : null });
+  await sendEncrypted({ type: "text", text, name: myDisplayName || null });
   addBubble(text, "me");
   textInput.value = "";
 }
@@ -278,7 +451,10 @@ async function sendFile() {
 }
 
 function endChat() {
-  if (room) socket.emit("end-chat", room);
+  if (room) {
+    socket.emit("end-chat", room);
+    removeChatFromList(room);
+  }
   addSystemMessage("You closed the line.");
   cleanup();
 }
@@ -327,7 +503,7 @@ function timeNow() {
 function addBubble(text, who, senderName) {
   const row = document.createElement("div");
   row.className = `row ${who}`;
-  const displayName = who === "me" ? (isCreator ? OWNER_NAME : null) : senderName;
+  const displayName = who === "me" ? (myDisplayName || null) : senderName;
   if (displayName) {
     const name = document.createElement("div");
     name.className = "sender-name";
