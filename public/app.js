@@ -6,10 +6,12 @@
 //
 // "Your chats" list: there is still no server-side storage of any kind. The
 // list of chats you see below is saved only in THIS browser's localStorage —
-// it's a private address book that lives on this one device/browser, not
-// synced anywhere. A chat's name, and the name you go by in it, never leave
-// your device except as the display name sent to the other person once you
-// actually join.
+// it's a private address book that lives on this one device/browser, and it
+// never moves to another device on its own. "Export chats"/"Import chats"
+// moves it between YOUR OWN devices by turning it into a text code you copy
+// over yourself — still nothing stored on any server. A chat's name, and the
+// name you go by in it, never leave your device except as the display name
+// sent to the other person once you actually join.
 //
 // The 1–50g picker: the GUEST sets this (next to their name) before joining,
 // and it IS sent to the person who created the chat, once connected — that's
@@ -43,6 +45,8 @@ const setupSub = document.getElementById("setupSub");
 const chatListWrap = document.getElementById("chatListWrap");
 const chatListEl = document.getElementById("chatList");
 const createBtn = document.getElementById("createBtn");
+const exportBtn = document.getElementById("exportBtn");
+const importBtn = document.getElementById("importBtn");
 const chatEl = document.getElementById("chatScreen");
 const linkPanel = document.getElementById("linkPanel");
 const chatLabelInput = document.getElementById("chatLabelInput");
@@ -63,6 +67,8 @@ const joinAmountValue = document.getElementById("joinAmountValue");
 const homeBtn = document.getElementById("homeBtn");
 
 createBtn.addEventListener("click", createChat);
+exportBtn.addEventListener("click", exportChats);
+importBtn.addEventListener("click", importChats);
 document.getElementById("copyBtn").addEventListener("click", copyLink);
 document.getElementById("continueBtn").addEventListener("click", () => {
   setupEl.style.display = "none";
@@ -130,6 +136,85 @@ function removeChatFromList(roomId) {
   renderChatList();
 }
 
+// ---------- Export/Import: moving "Your chats" between your own devices ----------
+// Still no server storage involved — this just turns your local list into a
+// text code you copy to your other device yourself (phone <-> PC). The code
+// contains your chats' encryption keys, so treat it like a password: paste it
+// only into "Import chats" on a device that's yours.
+
+function exportChats() {
+  const list = loadChats();
+  if (!list.length) {
+    alert("You don't have any chats saved yet.");
+    return;
+  }
+  const code = btoa(unescape(encodeURIComponent(JSON.stringify(list))));
+  const finish = () => alert("Copied your chats to the clipboard.\n\nOn your other device, tap \"Import chats\" and paste it in there.");
+  navigator.clipboard.writeText(code).then(finish).catch(() => {
+    prompt("Copy this code, then paste it into \"Import chats\" on your other device:", code);
+  });
+}
+
+function importChats() {
+  const code = prompt("Paste the code from \"Export chats\" on your other device:");
+  if (!code || !code.trim()) return;
+  let imported;
+  try {
+    imported = JSON.parse(decodeURIComponent(escape(atob(code.trim()))));
+  } catch {
+    alert("That code looks broken or incomplete.");
+    return;
+  }
+  if (!Array.isArray(imported)) {
+    alert("That code looks broken or incomplete.");
+    return;
+  }
+  const current = loadChats();
+  const byRoom = new Map(current.map((c) => [c.room, c]));
+  let added = 0;
+  for (const c of imported) {
+    if (c && c.room && !byRoom.has(c.room)) {
+      byRoom.set(c.room, c);
+      added++;
+    }
+  }
+  saveChatsList(Array.from(byRoom.values()));
+  renderChatList();
+  alert(added ? `Added ${added} chat${added === 1 ? "" : "s"} to your list.` : "Nothing new to add — you already have all of these.");
+}
+
+// ---------- "Is the other person currently in this chat?" status dots ----------
+// Polls the server every 10s for which rooms currently have a live
+// connection on each side — just presence, same thing the role-conflict
+// check already uses server-side, nothing about message content.
+
+let statusPollTimer = null;
+
+function startStatusPolling() {
+  if (statusPollTimer) return;
+  refreshChatStatuses();
+  statusPollTimer = setInterval(refreshChatStatuses, 10000);
+}
+
+async function refreshChatStatuses() {
+  const list = loadChats();
+  if (!list.length) return;
+  const ids = list.map((c) => c.room).join(",");
+  let statuses;
+  try {
+    const res = await fetch(`/rooms-status?rooms=${encodeURIComponent(ids)}`);
+    statuses = await res.json();
+  } catch {
+    return; // offline or the server's asleep — leave the dots as they are
+  }
+  for (const c of list) {
+    const s = statuses[c.room];
+    const otherOnline = s ? (c.isCreator ? s.guest : s.creator) : false;
+    const dot = chatListEl.querySelector(`.chat-row[data-room="${CSS.escape(c.room)}"] .led-dot`);
+    if (dot) dot.className = `dot led-dot ${otherOnline ? "connected" : "ended"}`;
+  }
+}
+
 function renderChatList() {
   const list = loadChats();
   chatListWrap.style.display = list.length ? "block" : "none";
@@ -137,6 +222,7 @@ function renderChatList() {
   for (const c of list) {
     const row = document.createElement("div");
     row.className = "chat-row";
+    row.dataset.room = c.room;
 
     const top = document.createElement("div");
     top.className = "chat-row-top";
@@ -154,6 +240,10 @@ function renderChatList() {
 
     const actions = document.createElement("div");
     actions.className = "chat-row-actions";
+    const ledDot = document.createElement("span");
+    ledDot.className = "dot led-dot ended"; // red until the status poll says otherwise
+    ledDot.title = "Whether the other person is currently in this chat";
+    actions.appendChild(ledDot);
     const renameBtn = document.createElement("button");
     renameBtn.textContent = "✎";
     renameBtn.title = "Rename";
@@ -729,3 +819,4 @@ function addSystemMessage(text) {
 
 // ---------- Boot ----------
 joinFromUrl();
+startStatusPolling();
