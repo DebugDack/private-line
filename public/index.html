@@ -87,6 +87,11 @@
   #chatScreen { display: none; flex-direction: column; height: 100vh; }
   #header { display: flex; justify-content: space-between; align-items: center; padding: 14px 20px; border-bottom: 1px solid var(--border); background: var(--panel); gap: 10px; }
   #statusLine { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+
+  #amountBar { display: flex; align-items: center; gap: 12px; padding: 8px 20px; border-bottom: 1px solid var(--border); background: var(--panel-alt); }
+  #amountBar .amount-label { font-size: 11.5px; color: var(--muted); flex-shrink: 0; white-space: nowrap; }
+  #amountBar input[type="range"] { flex: 1; accent-color: var(--accent); }
+  #amountBar .amount-value { font-size: 13px; color: var(--text); font-weight: 500; min-width: 44px; text-align: right; flex-shrink: 0; }
   #messages { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 14px; max-width: 680px; width: 100%; margin: 0 auto; }
   .row { display: flex; flex-direction: column; max-width: 72%; }
   .row.me { align-self: flex-end; align-items: flex-end; }
@@ -111,31 +116,31 @@
 
 <div id="setup">
   <div class="wordmark"><span class="dot"></span><span class="mono">PRIVATE LINE</span></div>
-  <h1 id="setupTitle">Open a line nobody else can read.</h1>
+  <h1 id="setupTitle">Open a chat nobody else can read.</h1>
   <p class="sub" id="setupSub">No accounts, no history, nothing kept on any server. Share one link — it closes the moment either of you leaves.</p>
 
   <div id="chatListWrap" style="display:none;">
-    <div class="list-label">YOUR LINES</div>
+    <div class="list-label">YOUR CHATS</div>
     <div id="chatList"></div>
   </div>
 
-  <button class="primary" id="createBtn">+ New line</button>
+  <button class="primary" id="createBtn">+ New chat</button>
 
   <div id="linkPanel">
-    <div class="label">Name this line (optional — just for your own list, never sent to anyone):</div>
+    <div class="label">Name this chat (optional — just for your own list, never sent to anyone):</div>
     <input type="text" id="chatLabelInput" class="text-input mono" placeholder="e.g. Mom, Alex..." />
     <div class="label">Send this — it works once:</div>
     <code id="linkCode" class="mono"></code>
     <div class="link-actions"><button class="secondary" id="copyBtn">Copy link</button></div>
     <div id="qrWrap"><canvas id="qrCanvas"></canvas></div>
     <div class="waiting-row"><span class="dot connecting"></span><span>Waiting for the other side…</span></div>
-    <button class="primary" id="continueBtn">Go to the line</button>
+    <button class="primary" id="continueBtn">Go to the chat</button>
   </div>
 
   <div id="joinPanel">
     <div class="label">Your name (optional — they'll see it, but you don't have to set one):</div>
     <input type="text" id="joinNameInput" class="text-input mono" placeholder="Your name" />
-    <button class="primary" id="joinBtn" style="margin-top:4px; width:100%;">Join the line</button>
+    <button class="primary" id="joinBtn" style="margin-top:4px; width:100%;">Join the chat</button>
   </div>
 </div>
 
@@ -144,7 +149,12 @@
     <span class="mono" style="font-size:13px;">PRIVATE LINE</span>
     <div id="statusLine"><span class="dot connecting" id="statusDot"></span><span id="statusText">Connecting…</span></div>
     <button class="secondary" id="markReadBtn">Mark read</button>
-    <button class="danger" id="endBtn">End line</button>
+    <button class="danger" id="endBtn">End chat</button>
+  </div>
+  <div id="amountBar" title="Only visible to you — this never gets sent to the other person">
+    <span class="amount-label mono">Only you see this</span>
+    <input type="range" id="amountSlider" min="1" max="50" step="1" value="25" />
+    <span class="amount-value mono" id="amountValue">25 g</span>
   </div>
   <div id="messages"></div>
   <div id="inputBar">

@@ -4,16 +4,22 @@
 // to any server. The signaling server only ever sees WebRTC handshake junk,
 // never your key, messages, or files.
 //
-// "Your lines" list: there is still no server-side storage of any kind. The
+// "Your chats" list: there is still no server-side storage of any kind. The
 // list of chats you see below is saved only in THIS browser's localStorage —
 // it's a private address book that lives on this one device/browser, not
-// synced anywhere. A line's name, and the name you go by in it, never leave
+// synced anywhere. A chat's name, and the name you go by in it, never leave
 // your device except as the display name sent to the other person once you
 // actually join.
+//
+// The "only you see this" slider is the same story: its value is only ever
+// read from/written to this chat's entry in localStorage. It is never put
+// into any message, so the other person's app never even knows it exists.
 
 const CHUNK_SIZE = 12000;
 const DEFAULT_OWNER_NAME = "JimmySmåSure";
 const CHATS_KEY = "privateLineChats";
+const COUNTER_KEY = "privateLineChatCounter";
+const DEFAULT_AMOUNT = 25;
 
 let sodiumReady = sodium.ready;
 let socket, peerConnection, dataChannel;
@@ -47,6 +53,8 @@ const statusText = document.getElementById("statusText");
 const messagesEl = document.getElementById("messages");
 const textInput = document.getElementById("textInput");
 const fileInput = document.getElementById("fileInput");
+const amountSlider = document.getElementById("amountSlider");
+const amountValue = document.getElementById("amountValue");
 
 createBtn.addEventListener("click", createChat);
 document.getElementById("copyBtn").addEventListener("click", copyLink);
@@ -63,6 +71,10 @@ textInput.addEventListener("keydown", (e) => { if (e.key === "Enter") sendText()
 fileInput.addEventListener("change", sendFile);
 chatLabelInput.addEventListener("input", () => {
   if (room) upsertChat({ room, label: chatLabelInput.value.trim() });
+});
+amountSlider.addEventListener("input", () => {
+  amountValue.textContent = `${amountSlider.value} g`;
+  if (room) upsertChat({ room, amount: Number(amountSlider.value) });
 });
 
 let currentLink = "";
@@ -87,11 +99,22 @@ function getChat(roomId) {
   return loadChats().find((c) => c.room === roomId);
 }
 
+// Default chat names: "Chat 1", "Chat 2", ... assigned once, in order, the
+// moment a chat is created or joined — not recomputed from list position
+// later (so deleting an old one never renumbers the rest). Renaming a chat
+// (or typing your own name when creating one) just overwrites this default.
+function nextChatName() {
+  let n = parseInt(localStorage.getItem(COUNTER_KEY) || "0", 10);
+  n += 1;
+  try { localStorage.setItem(COUNTER_KEY, String(n)); } catch {}
+  return `Chat ${n}`;
+}
+
 function upsertChat(entry) {
   const list = loadChats();
   const i = list.findIndex((c) => c.room === entry.room);
   if (i >= 0) list[i] = { ...list[i], ...entry };
-  else list.unshift({ createdAt: Date.now(), label: "", myName: "", ...entry });
+  else list.unshift({ createdAt: Date.now(), label: "", myName: "", amount: DEFAULT_AMOUNT, ...entry });
   saveChatsList(list);
   renderChatList();
 }
@@ -113,7 +136,7 @@ function renderChatList() {
     main.className = "chat-row-main";
     const label = document.createElement("div");
     label.className = "chat-row-label";
-    label.textContent = c.label || (c.isCreator ? "Untitled line" : "Line you joined");
+    label.textContent = c.label || "Untitled chat";
     const meta = document.createElement("div");
     meta.className = "chat-row-meta";
     meta.textContent = new Date(c.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric" });
@@ -127,7 +150,7 @@ function renderChatList() {
     renameBtn.title = "Rename";
     renameBtn.addEventListener("click", (e) => {
       e.stopPropagation();
-      const newLabel = prompt("Name this line:", c.label || "");
+      const newLabel = prompt("Name this chat:", c.label || "");
       if (newLabel !== null) upsertChat({ room: c.room, label: newLabel.trim() });
     });
     const delBtn = document.createElement("button");
@@ -135,7 +158,7 @@ function renderChatList() {
     delBtn.title = "Remove from your list";
     delBtn.addEventListener("click", (e) => {
       e.stopPropagation();
-      if (confirm("Remove this from your list? If the line is still open, this won't end it for the other side.")) {
+      if (confirm("Remove this from your list? If the chat is still open, this won't end it for the other side.")) {
         removeChatFromList(c.room);
       }
     });
@@ -150,7 +173,7 @@ function renderChatList() {
 }
 
 function resetSetupScreen() {
-  setupTitle.textContent = "Open a line nobody else can read.";
+  setupTitle.textContent = "Open a chat nobody else can read.";
   setupSub.textContent = "No accounts, no history, nothing kept on any server. Share one link — it closes the moment either of you leaves.";
   joinPanel.style.display = "none";
   linkPanel.style.display = "none";
@@ -167,11 +190,14 @@ async function openSavedChat(entry) {
     try {
       k = sodium.from_base64(entry.keyB64, sodium.base64_variants.URLSAFE_NO_PADDING);
     } catch {
-      alert("This saved line looks corrupted and can't be reopened.");
+      alert("This saved chat looks corrupted and can't be reopened.");
       return;
     }
+    teardownSession(); // only one chat is ever live in this tab at a time
     key = k;
     myDisplayName = entry.myName || "";
+    amountSlider.value = entry.amount ?? DEFAULT_AMOUNT;
+    amountValue.textContent = `${amountSlider.value} g`;
     setupEl.style.display = "none";
     chatEl.style.display = "flex";
     startSignaling(entry.room, entry.isCreator);
@@ -188,6 +214,7 @@ async function createChat() {
   createBtn.disabled = true;
   try {
     await sodiumReady;
+    teardownSession(); // only one chat is ever live in this tab at a time
     key = sodium.randombytes_buf(32);
     const res = await fetch("/new-room");
     const { room: newRoom } = await res.json();
@@ -195,8 +222,11 @@ async function createChat() {
     currentLink = `${location.origin}/c/${newRoom}#${keyB64}`;
 
     myDisplayName = DEFAULT_OWNER_NAME;
+    const defaultLabel = nextChatName();
+    amountSlider.value = DEFAULT_AMOUNT;
+    amountValue.textContent = `${DEFAULT_AMOUNT} g`;
 
-    chatLabelInput.value = "";
+    chatLabelInput.value = defaultLabel;
     linkCode.textContent = currentLink;
     linkPanel.style.display = "block";
     joinPanel.style.display = "none";
@@ -208,7 +238,7 @@ async function createChat() {
     new QRCode(document.getElementById("qrWrap"), { text: currentLink, width: 180, height: 180, colorDark: "#1b1e24", colorLight: "#ffffff" });
 
     upsertChat({
-      room: newRoom, keyB64, isCreator: true, label: "", myName: DEFAULT_OWNER_NAME,
+      room: newRoom, keyB64, isCreator: true, label: defaultLabel, myName: DEFAULT_OWNER_NAME,
       createdAt: Date.now(), link: currentLink,
     });
 
@@ -240,16 +270,16 @@ async function joinFromUrl() {
   }
 
   // Opening a shared link always goes through the join screen as a guest —
-  // even if this browser was the one that created this line. That's what
+  // even if this browser was the one that created this chat. That's what
   // keeps "I opened my own link in another tab to preview it" from fighting
   // with the tab that's still connected as creator for the same slot.
-  // To resume a line you created or already joined, use it from your list
+  // To resume a chat you created or already joined, use it from your list
   // on the home screen instead — that reconnects you as whichever role you
   // were, via openSavedChat() below.
   pendingRoom = match[1];
   pendingKeyB64 = hash;
 
-  setupTitle.textContent = "You've been invited to a private line.";
+  setupTitle.textContent = "You've been invited to a private chat.";
   setupSub.textContent = "No accounts, no history, nothing kept on any server.";
   createBtn.style.display = "none";
   chatListWrap.style.display = "none";
@@ -269,12 +299,15 @@ async function joinChat() {
       alert("This link's encryption key looks broken.");
       return;
     }
+    teardownSession(); // only one chat is ever live in this tab at a time
     key = k;
     const theRoom = pendingRoom;
     myDisplayName = joinNameInput.value.trim();
+    amountSlider.value = DEFAULT_AMOUNT;
+    amountValue.textContent = `${DEFAULT_AMOUNT} g`;
 
     upsertChat({
-      room: theRoom, keyB64: pendingKeyB64, isCreator: false, label: "",
+      room: theRoom, keyB64: pendingKeyB64, isCreator: false, label: nextChatName(),
       myName: myDisplayName, createdAt: Date.now(), link: location.href,
     });
 
@@ -352,13 +385,13 @@ function startSignaling(myRoom, myIsCreator) {
 
   socket.on("peer-left", () => {
     setStatus("ended", "Other person left");
-    addSystemMessage("The other person left. This line is now closed.");
+    addSystemMessage("The other person left. This chat is now closed.");
     cleanup();
   });
 
   socket.on("chat-ended", () => {
-    setStatus("ended", "Line closed");
-    addSystemMessage("Line closed.");
+    setStatus("ended", "Chat closed");
+    addSystemMessage("Chat closed.");
     removeChatFromList(myRoom);
     cleanup();
   });
@@ -489,7 +522,7 @@ function endChat() {
     socket.emit("end-chat", room);
     removeChatFromList(room);
   }
-  addSystemMessage("You closed the line.");
+  addSystemMessage("You closed the chat.");
   cleanup();
 }
 
@@ -497,6 +530,33 @@ function cleanup() {
   if (dataChannel) dataChannel.close();
   if (peerConnection) peerConnection.close();
   if (socket) socket.disconnect();
+}
+
+// Fully tears down whatever chat session is currently live in this tab —
+// socket, peer connection, data channel, and the one visibilitychange
+// listener — before a new one is allowed to start. Without this, starting
+// chat 2 while chat 1 was still connected just overwrote the shared
+// `socket`/`peerConnection` variables out from under chat 1's still-running
+// event handlers, which could misfire using chat 2's connection (this is
+// what caused "already has someone in that role" errors when opening a
+// second chat: chat 1's leftover handlers were emitting on chat 2's socket).
+// Only one chat is ever actually live in this tab at a time — switching to
+// another one (or starting a new one) puts the previous one "in the
+// background," relying on the server's reconnect grace window, exactly like
+// switching away from this tab or app would.
+function teardownSession() {
+  if (visibilityHandler) {
+    document.removeEventListener("visibilitychange", visibilityHandler);
+    visibilityHandler = null;
+  }
+  if (dataChannel) { try { dataChannel.close(); } catch (e) {} }
+  if (peerConnection) { try { peerConnection.close(); } catch (e) {} }
+  if (socket) { try { socket.disconnect(); } catch (e) {} }
+  socket = null;
+  peerConnection = null;
+  dataChannel = null;
+  incomingFile = null;
+  lastMineRow = null;
 }
 
 // ---------- Receiving ----------
