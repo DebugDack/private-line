@@ -64,7 +64,6 @@
   .trust-badge { font-size: 11.5px; color: var(--muted); background: var(--panel); border: 1px solid var(--border); border-radius: 999px; padding: 5px 11px; display: inline-flex; align-items: center; gap: 5px; }
   .trust-badge a { color: var(--muted); text-decoration: underline; }
   .trust-badge a:hover { color: var(--text); }
-  .owner-name-row { margin-bottom: 16px; }
 
   .modal-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.6); align-items: center; justify-content: center; padding: 20px; z-index: 50; }
   .modal-overlay.open { display: flex; }
@@ -95,18 +94,14 @@
   .chat-row-actions { display: flex; gap: 4px; flex-shrink: 0; }
   .chat-row-actions button { padding: 6px 9px; font-size: 13px; background: transparent; border: 1px solid var(--border); color: var(--muted); border-radius: 6px; }
   .chat-row-actions button:hover { color: var(--text); border-color: var(--muted); }
-  .chat-row-linkbox { display: flex; align-items: center; gap: 8px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 9px 10px; cursor: default; }
-  .chat-row-linkbox code { flex: 1; font-size: 11.5px; word-break: break-all; color: var(--accent); }
-  .chat-row-linkbox button { padding: 5px 10px; font-size: 12px; background: transparent; border: 1px solid var(--border); color: var(--muted); border-radius: 5px; flex-shrink: 0; }
+  .chat-row-linkbox { display: flex; align-items: flex-start; gap: 10px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 10px; cursor: default; }
+  .chat-row-linkbox-qr { flex-shrink: 0; background: #fff; border-radius: 6px; padding: 6px; line-height: 0; }
+  .chat-row-linkbox-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+  .chat-row-linkbox code { font-size: 11.5px; word-break: break-all; color: var(--accent); }
+  .chat-row-linkbox button { align-self: flex-start; padding: 5px 10px; font-size: 12px; background: transparent; border: 1px solid var(--border); color: var(--muted); border-radius: 5px; flex-shrink: 0; }
   .chat-row-linkbox button:hover { color: var(--text); border-color: var(--muted); }
-
-  #linkPanel { display: none; margin-top: 28px; border: 1px solid var(--border); border-radius: 10px; padding: 20px; background: var(--panel); }
-  #linkPanel .label { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
-  #chatLabelInput { margin-bottom: 18px; }
-  #linkCode { display: block; font-size: 12.5px; word-break: break-all; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 12px; color: var(--accent); margin-bottom: 12px; }
-  .link-actions { display: flex; gap: 8px; margin-bottom: 18px; }
-  #qrWrap { display: flex; justify-content: center; padding: 14px; background: #fff; border-radius: 8px; margin-bottom: 18px; }
-  .waiting-row { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); margin-bottom: 16px; }
+  #ownerNameRow { margin-bottom: 14px; }
+  #ownerNameRow .label { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
 
   #joinPanel { display: none; margin-top: 8px; border: 1px solid var(--border); border-radius: 10px; padding: 20px; background: var(--panel); }
   #joinPanel .label { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
@@ -153,7 +148,6 @@
   <div class="trust-row">
     <span class="trust-badge">🔒 End-to-end encrypted</span>
     <span class="trust-badge">🗑️ No accounts or history</span>
-    <span class="trust-badge"><a href="https://github.com/DebugDack/private-line" target="_blank" rel="noopener">📖 Open-source — view the code</a></span>
   </div>
 
   <div id="chatListWrap" style="display:none;">
@@ -161,25 +155,15 @@
     <div id="chatList"></div>
   </div>
 
+  <div id="ownerNameRow" class="owner-name-row">
+    <div class="label">Your name (optional — shown on new invite links, so they don't look anonymous):</div>
+    <input type="text" id="ownerNameInput" class="text-input mono" placeholder="e.g. Alex" />
+  </div>
+
   <button class="primary" id="createBtn">+ New chat</button>
   <div class="sync-row">
     <button class="secondary" id="exportBtn">Export chats</button>
     <button class="secondary" id="importBtn">Import chats</button>
-  </div>
-
-  <div id="linkPanel">
-    <div class="owner-name-row">
-      <div class="label">Your name (optional — shown to the person you invite, so the link doesn't look anonymous):</div>
-      <input type="text" id="ownerNameInput" class="text-input mono" placeholder="e.g. James" />
-    </div>
-    <div class="label">Name this chat (optional — just for your own list, never sent to anyone):</div>
-    <input type="text" id="chatLabelInput" class="text-input mono" placeholder="e.g. Mom, Alex..." />
-    <div class="label">Send this — it works once:</div>
-    <code id="linkCode" class="mono"></code>
-    <div class="link-actions"><button class="secondary" id="copyBtn">Copy link</button></div>
-    <div id="qrWrap"><canvas id="qrCanvas"></canvas></div>
-    <div class="waiting-row"><span class="dot connecting"></span><span>Waiting for the other side…</span></div>
-    <button class="primary" id="continueBtn">Go to the chat</button>
   </div>
 
   <div id="joinPanel">

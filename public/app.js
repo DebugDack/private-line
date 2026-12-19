@@ -11,17 +11,24 @@
 // moves it between YOUR OWN devices by turning it into a text code you copy
 // over yourself — still nothing stored on any server. A chat's name, and the
 // name you go by in it, never leave your device except as the display name
-// sent to the other person once you actually join.
+// sent to the other person once you actually join. Your own name (set once,
+// remembered for every chat you create after) rides inside the link itself,
+// after the "#" — same as the key, it never reaches the server either.
 //
 // The 1–50g picker: the GUEST sets this (next to their name) before joining,
 // and it IS sent to the person who created the chat, once connected — that's
 // the one thing in this whole app that deliberately crosses over. The
 // creator only ever sees a readout of it, never a control to set their own.
+//
+// Read receipts are one-directional by design: a GUEST'S view of what the
+// creator sent is reported back automatically (the creator can always see
+// "Seen" once it happens) — but only the CREATOR gets a "Mark read" button,
+// so the creator alone controls whether the guest ever learns the creator
+// has read something.
 
 const CHUNK_SIZE = 12000;
 const DEFAULT_OWNER_NAME = "JimmySmåSure";
 const CHATS_KEY = "privateLineChats";
-const COUNTER_KEY = "privateLineChatCounter";
 const OWNER_NAME_KEY = "privateLineOwnerName";
 const DEFAULT_AMOUNT = 25;
 const MAX_QR_CHARS = 1500; // past this, jsQR/QRCode get too dense to scan reliably on a phone camera
@@ -34,6 +41,7 @@ let isCreator = false;
 let myDisplayName = "";
 let incomingFile = null;
 let lastMineRow = null; // the most recent "me" bubble row, for stamping Seen
+let pendingReadAck = false; // guest only: a read receipt is owed once the tab is visible again
 let pendingRoom = null;
 let pendingKeyB64 = null;
 let expandedLinks = new Set(); // room ids whose "resend the link" box is currently open
@@ -50,10 +58,7 @@ const createBtn = document.getElementById("createBtn");
 const exportBtn = document.getElementById("exportBtn");
 const importBtn = document.getElementById("importBtn");
 const chatEl = document.getElementById("chatScreen");
-const linkPanel = document.getElementById("linkPanel");
-const chatLabelInput = document.getElementById("chatLabelInput");
-const linkCode = document.getElementById("linkCode");
-const qrCanvas = document.getElementById("qrCanvas");
+const ownerNameRow = document.getElementById("ownerNameRow");
 const joinPanel = document.getElementById("joinPanel");
 const joinNameInput = document.getElementById("joinNameInput");
 const joinBtn = document.getElementById("joinBtn");
@@ -67,6 +72,7 @@ const amountValue = document.getElementById("amountValue");
 const joinAmountSlider = document.getElementById("joinAmountSlider");
 const joinAmountValue = document.getElementById("joinAmountValue");
 const homeBtn = document.getElementById("homeBtn");
+const markReadBtn = document.getElementById("markReadBtn");
 const ownerNameInput = document.getElementById("ownerNameInput");
 const exportModal = document.getElementById("exportModal");
 const exportQrWrap = document.getElementById("exportQrWrap");
@@ -94,32 +100,23 @@ document.getElementById("exportCopyBtn").addEventListener("click", () => {
 document.getElementById("importCloseBtn").addEventListener("click", closeImportModal);
 document.getElementById("importSubmitBtn").addEventListener("click", () => runImport(importCodeInput.value));
 scanBtn.addEventListener("click", startScan);
-ownerNameInput.addEventListener("input", refreshOwnerLink);
+ownerNameInput.addEventListener("input", () => {
+  try { localStorage.setItem(OWNER_NAME_KEY, ownerNameInput.value.trim()); } catch {}
+});
 exportModal.addEventListener("click", (e) => { if (e.target === exportModal) closeExportModal(); });
 importModal.addEventListener("click", (e) => { if (e.target === importModal) closeImportModal(); });
-document.getElementById("copyBtn").addEventListener("click", copyLink);
-document.getElementById("continueBtn").addEventListener("click", () => {
-  setupEl.style.display = "none";
-  chatEl.style.display = "flex";
-});
 joinBtn.addEventListener("click", joinChat);
 document.getElementById("attachBtn").addEventListener("click", () => fileInput.click());
 document.getElementById("sendBtn").addEventListener("click", sendText);
 document.getElementById("endBtn").addEventListener("click", endChat);
-document.getElementById("markReadBtn").addEventListener("click", markAsRead);
+markReadBtn.addEventListener("click", markAsRead);
 textInput.addEventListener("keydown", (e) => { if (e.key === "Enter") sendText(); });
 fileInput.addEventListener("change", sendFile);
-chatLabelInput.addEventListener("input", () => {
-  if (room) upsertChat({ room, label: chatLabelInput.value.trim() });
-});
 joinAmountSlider.addEventListener("input", () => {
   joinAmountValue.textContent = `${joinAmountSlider.value} g`;
 });
 homeBtn.addEventListener("click", goHome);
 
-let currentLink = "";
-let currentRoom = null;
-let currentKeyB64 = "";
 let scanStream = null;
 let scanRAF = null;
 
@@ -138,20 +135,6 @@ function decodeName(b64) {
 function buildLink(roomId, keyB64, name) {
   const nameB64 = encodeName(name);
   return `${location.origin}/c/${roomId}#${keyB64}${nameB64 ? "~" + nameB64 : ""}`;
-}
-
-// Recomputes the link/QR when the creator types their name in, after the
-// link already exists (so it stays accurate without re-creating the chat).
-function refreshOwnerLink() {
-  if (!currentRoom) return;
-  const name = ownerNameInput.value.trim();
-  try { localStorage.setItem(OWNER_NAME_KEY, name); } catch {}
-  currentLink = buildLink(currentRoom, currentKeyB64, name);
-  linkCode.textContent = currentLink;
-  document.getElementById("qrWrap").innerHTML = "";
-  new QRCode(document.getElementById("qrWrap"), { text: currentLink, width: 180, height: 180, colorDark: "#1b1e24", colorLight: "#ffffff" });
-  upsertChat({ room: currentRoom, link: currentLink, myName: name || DEFAULT_OWNER_NAME });
-  myDisplayName = name || DEFAULT_OWNER_NAME;
 }
 
 function setStatus(dotClass, text) {
@@ -174,15 +157,20 @@ function getChat(roomId) {
   return loadChats().find((c) => c.room === roomId);
 }
 
-// Default chat names: "Chat 1", "Chat 2", ... assigned once, in order, the
-// moment a chat is created or joined — not recomputed from list position
-// later (so deleting an old one never renumbers the rest). Renaming a chat
-// (or typing your own name when creating one) just overwrites this default.
+// Default chat names: "Chat 1", "Chat 2", ... worked out fresh from whatever
+// is currently in the list — no separate persisted counter to go stale or
+// drift from reality. Empty list (or every chat already renamed to something
+// custom) starts back at "Chat 1"; otherwise it continues one past the
+// highest "Chat N" label still present, so deleting one from the middle
+// never collides with number reuse, and deleting the lot resets cleanly.
 function nextChatName() {
-  let n = parseInt(localStorage.getItem(COUNTER_KEY) || "0", 10);
-  n += 1;
-  try { localStorage.setItem(COUNTER_KEY, String(n)); } catch {}
-  return `Chat ${n}`;
+  const list = loadChats();
+  let maxN = 0;
+  for (const c of list) {
+    const m = /^Chat (\d+)$/.exec(c.label || "");
+    if (m) maxN = Math.max(maxN, parseInt(m[1], 10));
+  }
+  return `Chat ${maxN + 1}`;
 }
 
 function upsertChat(entry) {
@@ -415,11 +403,18 @@ function renderChatList() {
       const linkBox = document.createElement("div");
       linkBox.className = "chat-row-linkbox";
       linkBox.addEventListener("click", (e) => e.stopPropagation());
+
+      const qrWrap = document.createElement("div");
+      qrWrap.className = "chat-row-linkbox-qr";
+      new QRCode(qrWrap, { text: c.link, width: 90, height: 90, colorDark: "#1b1e24", colorLight: "#ffffff" });
+
+      const mainCol = document.createElement("div");
+      mainCol.className = "chat-row-linkbox-main";
       const code = document.createElement("code");
       code.className = "mono";
       code.textContent = c.link;
       const copyBtn = document.createElement("button");
-      copyBtn.textContent = "Copy";
+      copyBtn.textContent = "Copy link";
       copyBtn.addEventListener("click", () => {
         navigator.clipboard.writeText(c.link).then(() => {
           const original = copyBtn.textContent;
@@ -427,8 +422,11 @@ function renderChatList() {
           setTimeout(() => { copyBtn.textContent = original; }, 1500);
         });
       });
-      linkBox.appendChild(code);
-      linkBox.appendChild(copyBtn);
+      mainCol.appendChild(code);
+      mainCol.appendChild(copyBtn);
+
+      linkBox.appendChild(qrWrap);
+      linkBox.appendChild(mainCol);
       row.appendChild(linkBox);
     }
 
@@ -441,8 +439,8 @@ function resetSetupScreen() {
   setupTitle.textContent = "Open a chat nobody else can read.";
   setupSub.textContent = "No accounts, no history, nothing kept on any server. Share one link — it closes the moment either of you leaves.";
   joinPanel.style.display = "none";
-  linkPanel.style.display = "none";
   createBtn.style.display = "inline-block";
+  ownerNameRow.style.display = "block";
   renderChatList();
 }
 
@@ -498,6 +496,11 @@ async function openSavedChat(entry) {
 
 // ---------- Setup: creating or joining a room ----------
 
+// Creates the room, builds its link, and drops it straight into "Your
+// chats" with its Link box already open — no separate in-between screen.
+// Sharing, QR, and "is the other side here yet" all live in that one row
+// now (the same place every other saved chat uses), so there's nothing
+// different about a brand new chat versus one you're resharing.
 async function createChat() {
   if (busy) return; // a double-tap must not fire this twice — that would create two
   busy = true;       // rooms and race two "join" calls against each other
@@ -509,37 +512,20 @@ async function createChat() {
     const res = await fetch("/new-room");
     const { room: newRoom } = await res.json();
     const keyB64 = sodium.to_base64(key, sodium.base64_variants.URLSAFE_NO_PADDING);
-    currentRoom = newRoom;
-    currentKeyB64 = keyB64;
 
-    let savedOwnerName = "";
-    try { savedOwnerName = localStorage.getItem(OWNER_NAME_KEY) || ""; } catch {}
-    ownerNameInput.value = savedOwnerName;
-    currentLink = buildLink(newRoom, keyB64, savedOwnerName);
-    myDisplayName = savedOwnerName || DEFAULT_OWNER_NAME;
+    let ownerName = "";
+    try { ownerName = localStorage.getItem(OWNER_NAME_KEY) || ""; } catch {}
+    const link = buildLink(newRoom, keyB64, ownerName);
+    myDisplayName = ownerName || DEFAULT_OWNER_NAME;
 
     const defaultLabel = nextChatName();
     amountBar.style.display = "none"; // nothing to show until the other side joins and sends their pick
     amountValue.textContent = "–";
 
-    chatLabelInput.value = defaultLabel;
-    linkCode.textContent = currentLink;
-    linkPanel.style.display = "block";
-    joinPanel.style.display = "none";
-    // Reset the "waiting for the other side" line — it's static markup that a
-    // previous chat's connection may have overwritten to "Other side connected.".
-    const waitingSpan = document.querySelector(".waiting-row span:last-child");
-    if (waitingSpan) waitingSpan.textContent = "Waiting for the other side…";
-
-    // Draw QR code (works offline too since qrcode.js just draws to canvas)
-    qrCanvas.width = 180;
-    qrCanvas.height = 180;
-    document.getElementById("qrWrap").innerHTML = "";
-    new QRCode(document.getElementById("qrWrap"), { text: currentLink, width: 180, height: 180, colorDark: "#1b1e24", colorLight: "#ffffff" });
-
+    expandedLinks.add(newRoom); // brand new — show its link/QR right away, same box as resharing one
     upsertChat({
       room: newRoom, keyB64, isCreator: true, label: defaultLabel, myName: myDisplayName,
-      createdAt: Date.now(), link: currentLink,
+      createdAt: Date.now(), link,
     });
 
     startSignaling(newRoom, true);
@@ -547,15 +533,6 @@ async function createChat() {
     busy = false;
     createBtn.disabled = false;
   }
-}
-
-function copyLink() {
-  navigator.clipboard.writeText(currentLink).then(() => {
-    const btn = document.getElementById("copyBtn");
-    const original = btn.textContent;
-    btn.textContent = "Copied";
-    setTimeout(() => { btn.textContent = original; }, 1500);
-  });
 }
 
 async function joinFromUrl() {
@@ -587,6 +564,7 @@ async function joinFromUrl() {
   setupSub.textContent = "No accounts, no history, nothing kept on any server. This chat closes automatically the moment either of you leaves.";
   createBtn.style.display = "none";
   chatListWrap.style.display = "none";
+  ownerNameRow.style.display = "none";
   joinPanel.style.display = "block";
 }
 
@@ -635,6 +613,12 @@ function startSignaling(myRoom, myIsCreator) {
   // line) while this one is still connecting.
   room = myRoom;
   isCreator = myIsCreator;
+  // Only the creator (always you, the one who made/owns this app) gets the
+  // "Mark read" button — it's how you control whether the other side ever
+  // learns you've read something. The guest's side of that is automatic
+  // instead (see wireDataChannel/handleIncoming), so you always see "Seen"
+  // without them needing a button of their own.
+  markReadBtn.style.display = myIsCreator ? "inline-block" : "none";
   socket = io();
 
   socket.on("connect", () => socket.emit("join", { room: myRoom, isCreator: myIsCreator }));
@@ -662,9 +646,6 @@ function startSignaling(myRoom, myIsCreator) {
     }
     await setupPeerConnection();
     if (myIsCreator) {
-      if (document.querySelector(".waiting-row span:last-child")) {
-        document.querySelector(".waiting-row span:last-child").textContent = "Other side connected.";
-      }
       dataChannel = peerConnection.createDataChannel("chat");
       wireDataChannel();
       const offer = await peerConnection.createOffer();
@@ -710,6 +691,10 @@ function startSignaling(myRoom, myIsCreator) {
   visibilityHandler = () => {
     if (document.visibilityState !== "visible") return;
     if (chatEl.style.display !== "flex") return; // not in a chat right now
+    if (pendingReadAck && !myIsCreator && dataChannel && dataChannel.readyState === "open") {
+      pendingReadAck = false;
+      sendEncrypted({ type: "read" });
+    }
     const broken = !dataChannel || dataChannel.readyState !== "open";
     if (!broken) return;
     if (socket.connected) {
@@ -802,11 +787,25 @@ async function sendText() {
   textInput.value = "";
 }
 
-// Manual only — nothing is sent just because a message was displayed.
-// The other side only ever learns you've read something when you choose
-// to tell them; there's no "delivered"/"unread" signal shown either way.
+// Creator only (the button is hidden for guests — see startSignaling). The
+// guest never gets to choose whether you've "Seen" something: that's always
+// manual, under your control, same as before. What's changed is the other
+// direction — see sendReadAck()/handleIncoming for the guest's automatic side.
 async function markAsRead() {
   await sendEncrypted({ type: "read" });
+}
+
+// Guest side only: automatically tells the creator "I've seen that" the
+// moment a message is actually visible — no button, no choice, so the
+// creator can always trust what "Seen" means. If the tab isn't in front
+// right now, it waits and sends as soon as it is (see the visibilitychange
+// handler in startSignaling).
+function sendReadAck() {
+  if (document.visibilityState === "visible") {
+    sendEncrypted({ type: "read" });
+  } else {
+    pendingReadAck = true;
+  }
 }
 
 async function sendFile() {
@@ -868,6 +867,7 @@ function teardownSession() {
   dataChannel = null;
   incomingFile = null;
   lastMineRow = null;
+  pendingReadAck = false;
 }
 
 // ---------- Receiving ----------
@@ -875,10 +875,14 @@ function teardownSession() {
 function handleIncoming(msg) {
   if (msg.type === "text") {
     addBubble(msg.text, "them", msg.name);
+    if (!isCreator) sendReadAck(); // automatic for the guest — see sendReadAck()
   } else if (msg.type === "read") {
-    if (lastMineRow) {
+    // Guard against stamping twice: a dedicated class, checked before adding
+    // another, so repeated "read" signals (or a manual re-click) never stack
+    // up multiple "Seen" labels under the same bubble.
+    if (lastMineRow && !lastMineRow.querySelector(".seen-marker")) {
       const seen = document.createElement("div");
-      seen.className = "timestamp";
+      seen.className = "timestamp seen-marker";
       seen.textContent = "Seen";
       lastMineRow.appendChild(seen);
     }
@@ -964,5 +968,6 @@ function addSystemMessage(text) {
 }
 
 // ---------- Boot ----------
+try { ownerNameInput.value = localStorage.getItem(OWNER_NAME_KEY) || ""; } catch {}
 joinFromUrl();
 startStatusPolling();
