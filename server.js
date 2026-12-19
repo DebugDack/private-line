@@ -27,7 +27,7 @@ app.get("/c/:room", (req, res) => {
   res.sendFile(__dirname + "/public/index.html");
 });
 
-const GRACE_MS = 60000; // how long a dropped side has to come back before the other is told they left
+const GRACE_MS = 60 * 60 * 1000; // how long a dropped side has to come back before the other is told they left (1 hour)
 
 // room id -> { creator: socketId|null, guest: socketId|null, timers: { creator, guest } }
 const rooms = new Map();
