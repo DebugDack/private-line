@@ -224,15 +224,13 @@ async function joinFromUrl() {
     return;
   }
 
-  // Already have this exact line saved (we're reopening our own link) — skip
-  // the name prompt and just rejoin as whatever we were before.
-  const existing = getChat(match[1]);
-  if (existing) {
-    history.replaceState(null, "", "/");
-    openSavedChat(existing);
-    return;
-  }
-
+  // Opening a shared link always goes through the join screen as a guest —
+  // even if this browser was the one that created this line. That's what
+  // keeps "I opened my own link in another tab to preview it" from fighting
+  // with the tab that's still connected as creator for the same slot.
+  // To resume a line you created or already joined, use it from your list
+  // on the home screen instead — that reconnects you as whichever role you
+  // were, via openSavedChat() below.
   pendingRoom = match[1];
   pendingKeyB64 = hash;
 
